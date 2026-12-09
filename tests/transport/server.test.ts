@@ -419,12 +419,12 @@ describe('hello', () => {
     expect(server.clients()).toEqual([]);
   });
 
-  it('lists one name for each connection, in connection order', async () => {
+  it('lists one name for each connection, in connection order, with a number added to a name already open', async () => {
     const { server, socketPath } = await startBridge();
     await greet(connect(socketPath), 'First');
     await greet(connect(socketPath), 'Second');
     await greet(connect(socketPath), 'First');
-    expect(server.clients()).toEqual(['First', 'Second', 'First']);
+    expect(server.clients()).toEqual(['First', 'Second', 'First 2']);
   });
 
   it('with level off, a correct hello succeeds and holds off, and a request after it reaches the stub dispatcher', async () => {
@@ -448,6 +448,37 @@ describe('hello', () => {
     const { server, socketPath } = await startBridge();
     await greet(connect(socketPath), 'you');
     expect(server.clients()).toEqual(['agent']);
+  });
+
+  it('two clients named same are same and same 2 everywhere, and a later same takes the name that was freed', async () => {
+    const { server, socketPath, dispatcher, log, clients } = await startBridge();
+    const first = connect(socketPath);
+    await greet(first, 'same');
+    const second = connect(socketPath);
+    await greet(second, 'same');
+    expect(server.clients()).toEqual(['same', 'same 2']);
+    expect(clients.calls.at(-1)).toEqual(['same', 'same 2']);
+    second.send(requestFrame(2));
+    expect(await second.next()).toEqual({ id: 2, ok: true, result: { echo: 'notes.read' } });
+    expect(dispatcher.calls).toEqual([{ client: 'same 2', method: 'notes.read', params: { path: 'a.md' } }]);
+    expect(log.entries()).toEqual([entry('same 2', 'notes.read', { ok: true })]);
+    first.socket.end();
+    await clients.until((latest) => latest?.length === 1, 'removal of the first client');
+    await greet(connect(socketPath), 'same');
+    expect(server.clients()).toEqual(['same 2', 'same']);
+  });
+
+  it('with same 2 open first and then two named same, the list is same 2, same, same 3; a wrong token under the name same is logged as same', async () => {
+    const { server, socketPath, log } = await startBridge();
+    await greet(connect(socketPath), 'same 2');
+    await greet(connect(socketPath), 'same');
+    await greet(connect(socketPath), 'same');
+    expect(server.clients()).toEqual(['same 2', 'same', 'same 3']);
+    const refused = connect(socketPath);
+    refused.send(helloFrame(1, WRONG_TOKEN, 'same'));
+    expect(await refused.next()).toEqual(failure(1, 'UNAUTHORIZED', UNAUTHORIZED_MESSAGE));
+    await refused.closed();
+    expect(log.entries()).toEqual([entry('same', 'hello', { ok: false, code: 'UNAUTHORIZED' })]);
   });
 });
 

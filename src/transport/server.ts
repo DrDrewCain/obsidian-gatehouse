@@ -64,7 +64,7 @@ type Connection = { readonly drop: () => void };
 type Context = {
   readonly options: BridgeServerOptions;
   readonly limits: ServerLimits;
-  readonly joined: (socket: Socket, name: string) => void;
+  readonly joined: (socket: Socket, name: string) => string;
   readonly left: (socket: Socket) => void;
 };
 
@@ -229,8 +229,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
   const welcome = (id: number, name: string): void => {
     clearHelloTimer();
     phase = 'open';
-    client = name;
-    context.joined(socket, name);
+    client = context.joined(socket, name);
     respond(success(id, helloResult()), null);
   };
 
@@ -418,6 +417,17 @@ export const createBridgeServer = (options: BridgeServerOptions): BridgeServer =
 
   const clients = (): readonly string[] => [...names.values()];
 
+  const freeName = (name: string): string => {
+    const taken = new Set(names.values());
+    let number = 2;
+    let candidate = name;
+    while (taken.has(candidate)) {
+      candidate = `${name} ${number}`;
+      number += 1;
+    }
+    return candidate;
+  };
+
   const notifyClients = (): void => {
     try {
       options.onClientsChanged(clients());
@@ -430,8 +440,10 @@ export const createBridgeServer = (options: BridgeServerOptions): BridgeServer =
     options,
     limits,
     joined: (socket, name) => {
-      names.set(socket, name);
+      const given = freeName(name);
+      names.set(socket, given);
       notifyClients();
+      return given;
     },
     left: (socket) => {
       places.delete(socket);
