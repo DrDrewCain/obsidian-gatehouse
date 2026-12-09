@@ -184,13 +184,16 @@ const segmentsUnder = (base: string, path: string): Segments | undefined => {
 
 const FILE_SYSTEM_ROOT = '/';
 
-const isAtOrUnder = (base: string, path: string): boolean => base === FILE_SYSTEM_ROOT || segmentsUnder(base, path) !== undefined;
+const isLeadingPart = (path: Segments, part: Segments): boolean =>
+  part.length <= path.length && part.every((segment, index) => segment === path[index]);
+
+const judgedRealSegments = (realPath: string): Segments => realPath.split('/').filter(isPresent).map((segment) => judged(toNfc(segment)));
 
 const listedSegments = (listed: string): Segments => listed.split('/').filter(isPresent);
 
 const protectsOtherName = (
   listed: string,
-  realPath: string,
+  judgedRealPath: Segments,
   judgedNames: readonly Segments[],
   judgedPaths: readonly Segments[],
   fs: RealPathPort,
@@ -201,15 +204,18 @@ const protectsOtherName = (
   const byPath = judgedPaths.some((entry) => equalsSegments(judgedListed, entry));
   if (!byName && !byPath) return false;
   const location = fs.locate(joinPath(fs.vaultRoot, segments));
-  if (location.kind !== 'real') return false;
-  return (byPath && isAtOrUnder(location.path, realPath)) || (byName && location.path === realPath);
+  if (location.kind !== 'real' || location.path === '') return false;
+  const answer = judgedRealSegments(location.path);
+  const liesAtOrUnder = isLeadingPart(judgedRealPath, answer);
+  return (byPath && liesAtOrUnder) || (byName && liesAtOrUnder && answer.length === judgedRealPath.length);
 };
 
 const otherNameRefusal = (realPath: string, purpose: PathPurpose, config: PathPolicyConfig, fs: RealPathPort): BridgeError | undefined => {
   if (!isChange(purpose)) return undefined;
   const judgedNames = config.protectedNames.map(judgedEntrySegments);
   const judgedPaths = config.protectedPaths.map(judgedEntrySegments);
-  return fs.listedPaths().some((listed) => protectsOtherName(listed, realPath, judgedNames, judgedPaths, fs)) ? PROTECTED : undefined;
+  const judgedRealPath = judgedRealSegments(realPath);
+  return fs.listedPaths().some((listed) => protectsOtherName(listed, judgedRealPath, judgedNames, judgedPaths, fs)) ? PROTECTED : undefined;
 };
 
 const newFolderRefusal = (segments: Segments, located: number, purpose: PathPurpose): BridgeError | undefined =>

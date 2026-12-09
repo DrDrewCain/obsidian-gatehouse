@@ -730,6 +730,133 @@ describe('checkPath', () => {
     expect(checkPath('Notes/plain.md', 'write', config, recording.port)).toStrictEqual(ok('Notes/plain.md'));
     expect(recording.asked).toStrictEqual(['/vault/Notes/plain.md']);
   });
+
+  const real = (path: string): RealLocation => ({ kind: 'real', path });
+  const NOT_REAL: readonly RealLocation[] = [{ kind: 'absent' }, { kind: 'unresolved' }];
+
+  const oneAnswerPort = (answer: RealLocation): RealPathPort => ({
+    vaultRoot: '/vault',
+    locate: answeringFrom(
+      new Map<string, RealLocation>([
+        ['/vault/P', answer],
+        ['/vault/N.md', answer],
+        ['/vault/Notes', real('/vault/Notes')],
+        ['/vault/Notes/a.md', real('/vault/Notes/a.md')],
+      ]),
+    ),
+    listedPaths: () => ['P', 'N.md', 'Notes', 'Notes/a.md'],
+  });
+
+  type AnswerCase = { readonly answer: string; readonly port: RealPathPort; readonly expected: Result<string, BridgeError> };
+
+  const showAnswer = (answer: RealLocation): string => (answer.kind === 'real' ? `the real path ${show(answer.path)}` : answer.kind);
+
+  const answerCases = (answers: readonly RealLocation[], expected: Result<string, BridgeError>): readonly AnswerCase[] =>
+    answers.map((answer) => ({ answer: showAnswer(answer), port: oneAnswerPort(answer), expected }));
+
+  const BY_PATH: PathPolicyConfig = { ...DEFAULTS, protectedNames: [], protectedPaths: ['P'] };
+  const BY_NAME: PathPolicyConfig = { ...DEFAULTS, protectedNames: ['N.md'], protectedPaths: [] };
+
+  it.each([
+    ...answerCases(
+      ['/', '/vault', '/vault/Notes', '/vault/Notes/a.md', '/vault/notes', '/VAULT/NOTES/A.MD', '/vault/Notes/', '/vault/', '//', '/vault//Notes', 'vault/Notes'].map(real),
+      err(RULES.protected),
+    ),
+    ...answerCases([...['/vault/Note', '/vault/Notes/a', '/vault/Notes/a.md/x', '/other/Notes', ''].map(real), ...NOT_REAL], ok('Notes/a.md')),
+  ])('protects what equals or lies under the real path of a protected path, judged segment by segment: $answer', ({ port, expected }) => {
+    expect(checkPath('Notes/a.md', 'write', BY_PATH, port)).toStrictEqual(expected);
+  });
+
+  it('does not protect a read under the real path of a protected path', () => {
+    expect(checkPath('Notes/a.md', 'read', BY_PATH, oneAnswerPort(real('/')))).toStrictEqual(ok('Notes/a.md'));
+  });
+
+  it.each([
+    ...answerCases(['/vault/Notes/a.md', '/vault/Notes/A.md', '/vault/Notes/a.md/', '/VAULT/notes/A.MD', 'vault/Notes/a.md'].map(real), err(RULES.protected)),
+    ...answerCases([...['/vault/Notes', '/vault', '/', ''].map(real), ...NOT_REAL], ok('Notes/a.md')),
+  ])('protects only what equals the real path of a protected name, judged segment by segment: $answer', ({ port, expected }) => {
+    expect(checkPath('Notes/a.md', 'write', BY_NAME, port)).toStrictEqual(expected);
+  });
+
+  type Spelling = 'stored' | 'asked';
+
+  const volumeKey = (path: string): string => path.normalize('NFC').toLowerCase();
+
+  const VOLUME_PATHS: readonly string[] = ['/vault', '/vault/Notes', '/vault/Notes/guide.md', '/vault/Notes/plain.md', '/vault/Notes/Cafe\u0301.md'];
+
+  const VOLUME_LINKS: ReadonlyMap<string, string> = new Map([
+    ['/vault/agents.md', '/vault/Notes/guide.md'],
+    ['/vault/priv', '/vault/Notes'],
+    ['/vault/claude.md', '/vault/Notes/Cafe\u0301.md'],
+  ]);
+
+  const volumePort = (spelling: Spelling, links: ReadonlyMap<string, string>): RealPathPort => {
+    const storedByKey = new Map(VOLUME_PATHS.map((path): readonly [string, string] => [volumeKey(path), path]));
+    const inSpelling = (asked: string): RealLocation => {
+      const storedPath = storedByKey.get(volumeKey(asked));
+      if (storedPath === undefined) return { kind: 'absent' };
+      return real(spelling === 'stored' ? storedPath : asked);
+    };
+    return {
+      vaultRoot: '/vault',
+      locate: (absolutePath) => inSpelling(links.get(volumeKey(absolutePath)) ?? absolutePath),
+      listedPaths: () => ['AGENTS.md', 'CLAUDE.md', 'Priv', 'Notes', 'Notes/guide.md', 'Notes/plain.md', 'Notes/Cafe\u0301.md'],
+    };
+  };
+
+  const storedVolume = volumePort('stored', VOLUME_LINKS);
+  const askedVolume = volumePort('asked', VOLUME_LINKS);
+  const otherTextVolume = volumePort('asked', new Map([...VOLUME_LINKS, ['/vault/agents.md', '/vault/notes/GUIDE.md']]));
+
+  const AGENTS_NAME: PathPolicyConfig = { ...DEFAULTS, protectedNames: ['AGENTS.md'] };
+  const PRIV_PATH: PathPolicyConfig = { ...DEFAULTS, protectedNames: [], protectedPaths: ['Priv'] };
+  const CLAUDE_NAME: PathPolicyConfig = { ...DEFAULTS, protectedNames: ['CLAUDE.md'] };
+
+  const volumeCase = (volume: string, port: RealPathPort, config: PathPolicyConfig, purpose: PathPurpose, path: string) => ({
+    title: `${volume}, ${purpose} ${show(path)}`,
+    port,
+    config,
+    purpose,
+    path,
+  });
+
+  it.each([
+    volumeCase('stored spelling', storedVolume, AGENTS_NAME, 'write', 'Notes/guide.md'),
+    volumeCase('stored spelling', storedVolume, AGENTS_NAME, 'write', 'notes/GUIDE.md'),
+    volumeCase('stored spelling', storedVolume, PRIV_PATH, 'write', 'notes/plain.md'),
+    volumeCase('stored spelling', storedVolume, CLAUDE_NAME, 'write', 'Notes/Caf\u00e9.md'),
+    volumeCase('asked spelling', askedVolume, AGENTS_NAME, 'write', 'Notes/guide.md'),
+    volumeCase('asked spelling', askedVolume, AGENTS_NAME, 'write', 'notes/guide.md'),
+    volumeCase('asked spelling', askedVolume, AGENTS_NAME, 'write', 'Notes/GUIDE.md'),
+    volumeCase('asked spelling', askedVolume, AGENTS_NAME, 'create', 'NOTES/Guide.md'),
+    volumeCase('asked spelling', askedVolume, PRIV_PATH, 'write', 'notes/plain.md'),
+    volumeCase('asked spelling', askedVolume, PRIV_PATH, 'write', 'Notes/plain.md'),
+    volumeCase('asked spelling', askedVolume, CLAUDE_NAME, 'write', 'Notes/Caf\u00e9.md'),
+    volumeCase('asked spelling with another link text', otherTextVolume, AGENTS_NAME, 'write', 'Notes/guide.md'),
+  ])('protects another name of a protected file whatever its letter case and form: $title', ({ port, config, purpose, path }) => {
+    expect(checkPath(path, purpose, config, port)).toStrictEqual(err(RULES.protected));
+  });
+
+  it.each([
+    { purpose: 'write', path: 'Notes/plain.md' },
+    { purpose: 'read', path: 'notes/guide.md' },
+  ] as const)('accepts what is not another name of a protected file whatever its letter case and form: $purpose $path', ({ purpose, path }) => {
+    expect(checkPath(path, purpose, AGENTS_NAME, askedVolume)).toStrictEqual(ok(path));
+  });
+
+  const upperCaseRootPort: RealPathPort = {
+    vaultRoot: '/vault',
+    locate: answeringFrom(new Map<string, RealLocation>([['/vault/Up.md', real('/VAULT/Notes/a.md')]])),
+    listedPaths: () => ['Up.md'],
+  };
+
+  it.each([
+    { purpose: 'read', expected: err(RULES.outside) },
+    { purpose: 'write', expected: err(RULES.outsideChange) },
+    { purpose: 'create', expected: err(RULES.outsideChange) },
+  ] as const)('does not count a real path that differs from the root in letter case as in the vault: $purpose', ({ purpose, expected }) => {
+    expect(checkPath('Up.md', purpose, DEFAULTS, upperCaseRootPort)).toStrictEqual(expected);
+  });
 });
 
 describe('normalizeVaultPath', () => {
