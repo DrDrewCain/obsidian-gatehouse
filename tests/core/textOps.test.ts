@@ -2,10 +2,45 @@ import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '../../src/core/hash';
 import { appendText, findSection, insertAfterHeading, readSection, replaceOnce, truncateUtf8 } from '../../src/core/textOps';
 import type { BridgeError, ErrorCode } from '../../src/shared/protocol';
+import { LIMITS } from '../../src/shared/protocol';
 import { ok } from '../../src/shared/result';
 import type { Result } from '../../src/shared/result';
 
 const codeOf = <T>(result: Result<T, BridgeError>): ErrorCode | null => (result.ok ? null : result.error.code);
+
+type Answer = { readonly value: string } | { readonly code: ErrorCode };
+
+const SEED = 20_261_209;
+const CASES = 5_000;
+const ALPHABET = 'ab\n';
+const WITHIN_MS = 2_000;
+const HALF_NOTE = LIMITS.maxNoteBytes / 2;
+
+const seeded = (seed: number): ((below: number) => number) => {
+  let state = seed;
+  return (below) => {
+    state = (state * 48_271) % 2_147_483_647;
+    return state % below;
+  };
+};
+
+const textOf = (next: (below: number) => number, length: number): string =>
+  Array.from({ length }, () => ALPHABET.charAt(next(ALPHABET.length))).join('');
+
+const answerOf = (result: Result<string, BridgeError>): Answer => (result.ok ? { value: result.value } : { code: result.error.code });
+
+const referenceOf = (current: string, oldText: string): Answer => {
+  const at = current.indexOf(oldText);
+  if (at === -1) return { code: 'NOT_FOUND' };
+  if (current.indexOf(oldText, at + 1) !== -1) return { code: 'CONFLICT' };
+  return { value: `${current.slice(0, at)}X${current.slice(at + oldText.length)}` };
+};
+
+const timed = <T>(work: () => T): { readonly result: T; readonly took: number } => {
+  const started = performance.now();
+  const result = work();
+  return { result, took: performance.now() - started };
+};
 
 const doc = '---\ntitle: # not a heading\n---\n# One\n\nalpha\n\n## Two\nbeta\n\n```\n## Fake\n```\n\n## Three ##\n\n# Four\n';
 
@@ -205,12 +240,46 @@ describe('replaceOnce', () => {
     expect(replaceOnce('a b a', 'b', 'c')).toEqual(ok('a c a'));
   });
 
+  it('answers as a search with indexOf would, for 5,000 seeded cases', () => {
+    const next = seeded(SEED);
+    const cases = Array.from({ length: CASES }, () => {
+      const current = textOf(next, next(41));
+      return { current, oldText: textOf(next, 1 + next(6)) };
+    });
+    const answers = cases.map(({ current, oldText }) => answerOf(replaceOnce(current, oldText, 'X')));
+    expect(answers).toEqual(cases.map(({ current, oldText }) => referenceOf(current, oldText)));
+    expect(answers.some((answer) => 'value' in answer)).toBe(true);
+    expect(answers.some((answer) => 'code' in answer && answer.code === 'NOT_FOUND')).toBe(true);
+    expect(answers.some((answer) => 'code' in answer && answer.code === 'CONFLICT')).toBe(true);
+  });
+
+  it('is NOT_FOUND for a near match at the limits, in under 2,000 ms', () => {
+    const current = 'a'.repeat(LIMITS.maxNoteBytes);
+    const oldText = `${'a'.repeat(64)}b${'a'.repeat(HALF_NOTE)}`;
+    const { result, took } = timed(() => replaceOnce(current, oldText, 'X'));
+    expect(codeOf(result)).toBe('NOT_FOUND');
+    expect(took).toBeLessThan(WITHIN_MS);
+  });
+
+  it('replaces a match at the limits, in under 2,000 ms', () => {
+    const current = `${'a'.repeat(HALF_NOTE)}b${'a'.repeat(HALF_NOTE - 1)}`;
+    const oldText = `${'a'.repeat(64)}b${'a'.repeat(HALF_NOTE - 1)}`;
+    const { result, took } = timed(() => replaceOnce(current, oldText, 'X'));
+    expect(result).toEqual(ok(`${'a'.repeat(HALF_NOTE - 64)}X`));
+    expect(took).toBeLessThan(WITHIN_MS);
+  });
+
+  it('is CONFLICT for an empty oldText, as a search with indexOf would answer', () => {
+    expect(codeOf(replaceOnce('ab', '', 'X'))).toBe('CONFLICT');
+    expect(codeOf(replaceOnce('', '', 'X'))).toBe('CONFLICT');
+  });
+
   it('is CONFLICT when the text occurs more than once', () => {
     expect(codeOf(replaceOnce('a b a', 'a', 'c'))).toBe('CONFLICT');
   });
 
   it('is CONFLICT when two occurrences overlap', () => {
-    expect(codeOf(replaceOnce('aaa', 'aa', 'c'))).toBe('CONFLICT');
+    expect(codeOf(replaceOnce('aaa', 'aa', 'X'))).toBe('CONFLICT');
   });
 
   it('is NOT_FOUND when the text does not occur', () => {

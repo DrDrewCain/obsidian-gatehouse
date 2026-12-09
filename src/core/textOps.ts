@@ -23,6 +23,7 @@ const FENCE_MARKERS: readonly string[] = [BACKTICK, '~'];
 const MAX_INDENT = 3;
 const MAX_HEADING_LEVEL = 6;
 const MIN_FENCE_LENGTH = 3;
+const OCCURRENCES_TO_TELL = 2;
 const ONE_BYTE_BELOW = 0x80;
 const TWO_BYTES_BELOW = 0x800;
 const HIGH_SURROGATE_FIRST = 0xd800;
@@ -198,12 +199,41 @@ export const insertAfterHeading = (
   return ok(`${current.slice(0, kept.textEnd)}${lineBreak}${lineBreak}${text}${lineBreak}${following}`);
 };
 
+const failureOf = (pattern: string): Uint32Array => {
+  const failure = new Uint32Array(pattern.length);
+  let matched = 0;
+  for (let index = 1; index < pattern.length; index += 1) {
+    const code = pattern.charCodeAt(index);
+    while (matched > 0 && pattern.charCodeAt(matched) !== code) matched = failure[matched - 1] ?? 0;
+    if (pattern.charCodeAt(matched) === code) matched += 1;
+    failure[index] = matched;
+  }
+  return failure;
+};
+
+const occurrencesOf = (text: string, pattern: string, most: number): readonly number[] => {
+  const failure = failureOf(pattern);
+  const found: number[] = [];
+  let matched = 0;
+  for (let index = 0; index < text.length && found.length < most; index += 1) {
+    const code = text.charCodeAt(index);
+    while (matched > 0 && pattern.charCodeAt(matched) !== code) matched = failure[matched - 1] ?? 0;
+    if (pattern.charCodeAt(matched) === code) matched += 1;
+    if (matched === pattern.length) {
+      found.push(index + 1 - matched);
+      matched = failure[matched - 1] ?? 0;
+    }
+  }
+  return found;
+};
+
 export const replaceOnce = (current: string, oldText: string, newText: string): Result<string, BridgeError> => {
   const lineBreak = lineBreakOf(current);
   const target = withLineBreak(oldText, lineBreak);
-  const at = current.indexOf(target);
-  if (at === -1) return err(TEXT_NOT_FOUND);
-  if (current.indexOf(target, at + 1) !== -1) return err(TEXT_CONFLICT);
+  if (target === '') return err(TEXT_CONFLICT);
+  const [at, again] = occurrencesOf(current, target, OCCURRENCES_TO_TELL);
+  if (at === undefined) return err(TEXT_NOT_FOUND);
+  if (again !== undefined) return err(TEXT_CONFLICT);
   return ok(`${current.slice(0, at)}${withLineBreak(newText, lineBreak)}${current.slice(at + target.length)}`);
 };
 
