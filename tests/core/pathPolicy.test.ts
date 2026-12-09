@@ -358,6 +358,13 @@ const ROWS: readonly Row[] = [
   { inputs: ['Notes/a:b/c*.md'], purposes: ['create'], expected: refused('createCharacter') },
   { inputs: ['Notes/C#/new.md'], purposes: ['create'], setup: 'aliases', expected: accepted() },
   { inputs: ['Notes/C#/x#y/new.md'], purposes: ['create'], setup: 'aliases', expected: refused('newFolderCharacter') },
+  {
+    inputs: ['Notes/Real/x#y/new.md'],
+    purposes: ['create'],
+    setup: 'aliases',
+    config: { protectedPaths: ['Private'] },
+    expected: refused('newFolderCharacter'),
+  },
   { inputs: ['Notes/a]b.md', 'Notes/a>b.md'], purposes: ['create'], expected: refused('createCharacter') },
   { inputs: DIRECTION_AND_SEPARATORS.map((character) => `Notes/a${character}b.md`), purposes: ['create'], expected: refused('createCharacter') },
   { inputs: DIRECTION_AND_SEPARATORS.map((character) => `Notes/a${character}b/new.md`), purposes: ['create'], expected: refused('newFolderCharacter') },
@@ -558,12 +565,15 @@ describe('checkPath', () => {
   });
 
   it.each([
-    { name: 'a hidden path', port: aliases, path: '.obsidian/x.md', rule: 'hidden' },
-    { name: 'a path that leads outside the vault', port: fs, path: 'Linked/c.md', rule: 'outsideChange' },
-    { name: 'a path that is not a note', port: fs, path: 'Notes/data.txt', rule: 'notWritable' },
-  ] as const)('does not list the vault for a write to $name', ({ port, path, rule }) => {
+    { name: 'a hidden path', port: aliases, purpose: 'write', path: '.obsidian/x.md', rule: 'hidden' },
+    { name: 'a path that leads outside the vault', port: fs, purpose: 'write', path: 'Linked/c.md', rule: 'outsideChange' },
+    { name: 'a path that is not a note', port: fs, purpose: 'write', path: 'Notes/data.txt', rule: 'notWritable' },
+    { name: 'a link to a protected name', port: fs, purpose: 'write', path: 'Notes/alias.md', rule: 'protected' },
+    { name: 'a link to a file that is not a note', port: fs, purpose: 'write', path: 'Notes/note.md', rule: 'notWritable' },
+    { name: 'a folder that cannot be made', port: fs, purpose: 'create', path: 'Notes/a:b/new.md', rule: 'newFolderCharacter' },
+  ] as const)('does not list the vault to $purpose $name', ({ port, purpose, path, rule }) => {
     const recording = recordingPort(port);
-    expect(checkPath(path, 'write', DEFAULTS, recording.port)).toStrictEqual(err(RULES[rule]));
+    expect(checkPath(path, purpose, DEFAULTS, recording.port)).toStrictEqual(err(RULES[rule]));
     expect(recording.listings).toStrictEqual([]);
   });
 
@@ -644,6 +654,13 @@ describe('checkPath', () => {
     const recording = recordingPort({ ...aliases, listedPaths: () => ['', '/', 'Team//CLAUDE.md'] });
     expect(checkPath('Notes/plain.md', 'write', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/plain.md'));
     expect(recording.asked).toStrictEqual(['/vault/Notes/plain.md', '/vault/Team/CLAUDE.md']);
+  });
+
+  it('does not match a listed path with no segments to an entry with none', () => {
+    const recording = recordingPort({ ...aliases, listedPaths: () => ['', '/'] });
+    const config = { ...DEFAULTS, protectedNames: ['', '/'], protectedPaths: ['', '/'] };
+    expect(checkPath('Notes/plain.md', 'write', config, recording.port)).toStrictEqual(ok('Notes/plain.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Notes/plain.md']);
   });
 });
 
