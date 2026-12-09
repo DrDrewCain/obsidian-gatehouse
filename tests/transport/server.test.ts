@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { Socket, createConnection, createServer } from 'node:net';
 import type { Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -32,6 +32,7 @@ const QUEUE_MESSAGE = 'Too many requests are waiting on this connection.';
 const CONNECTIONS_MESSAGE = 'Too many connections are open.';
 const TOO_LARGE_MESSAGE = 'The reply is too large to send. Ask for less.';
 const STARTS_ONCE_MESSAGE = 'A bridge server starts once. Create a new one to start again.';
+const NOT_ABSOLUTE_MESSAGE = 'The socket path must be an absolute path.';
 
 type Call = { readonly client: string; readonly method: string; readonly params: unknown };
 type Answer = (call: Call, index: number) => Promise<Handled>;
@@ -422,6 +423,21 @@ describe('start and stop', () => {
     expect(started.ok).toBe(false);
     if (!started.ok) expect(started.error).toContain('too long');
     expect(existsSync(socketPath)).toBe(false);
+  });
+
+  it('refuses socket paths that are not absolute with one sentence, never rejects, and makes no file in the working directory', async () => {
+    const before = readdirSync('.');
+    for (const socketPath of ['0', ' 0 ', '0x0', '65536', '1e9', 'relative/k.sock', '']) {
+      const { server } = createBridge({ socketPath });
+      await expect(server.start()).resolves.toEqual(err(NOT_ABSOLUTE_MESSAGE));
+    }
+    expect(readdirSync('.')).toEqual(before);
+  });
+
+  it('resolves with an error, and does not reject, for an absolute socket path that holds a NUL character', async () => {
+    const { server } = createBridge({ socketPath: join(dir, 'a\u0000b.sock') });
+    const started = await server.start();
+    expect(started.ok).toBe(false);
   });
 
   it('starts on a socket path of exactly 100 bytes', async () => {

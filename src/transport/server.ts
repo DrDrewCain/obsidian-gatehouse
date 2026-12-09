@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
+import { isAbsolute } from 'node:path';
 import type { Dispatcher, Handled } from '../core/dispatcher';
 import type { Clock } from '../core/ports';
 import { isMethod, parseHello, parseRequestFrame } from '../core/schemas';
@@ -354,7 +355,7 @@ const statQuietly = (path: string): Result<boolean, string> => {
 
 const answers = (socketPath: string, probeMs: number): Promise<boolean> =>
   new Promise((resolve) => {
-    const probe = createConnection(socketPath);
+    const probe = createConnection({ path: socketPath });
     const timer = setTimeout(() => conclude(false), probeMs);
     const conclude = (answered: boolean): void => {
       clearTimeout(timer);
@@ -395,7 +396,7 @@ const listen = (server: Server, socketPath: string): Promise<Result<true, string
     server.once('error', onError);
     server.once('listening', onListening);
     try {
-      server.listen(socketPath);
+      server.listen({ path: socketPath });
     } catch (error) {
       server.off('listening', onListening);
       server.off('error', onError);
@@ -416,6 +417,7 @@ const restrictSocket = async (server: Server, socketPath: string): Promise<Resul
 };
 
 const checkSocketPath = (socketPath: string): Result<true, string> => {
+  if (!isAbsolute(socketPath)) return err('The socket path must be an absolute path.');
   const bytes = Buffer.byteLength(socketPath, 'utf8');
   if (bytes <= LIMITS.socketPathMaxBytes) return ok(true);
   return err(`The socket path is too long: ${bytes} bytes, at most ${LIMITS.socketPathMaxBytes}.`);
