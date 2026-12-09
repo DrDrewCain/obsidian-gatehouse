@@ -5,27 +5,44 @@ import { buildAll } from '../../build.mjs';
 import { BRIDGE_UNAVAILABLE_TEXT } from '../../src/launcher/tools';
 
 const LAUNCHER_PATH = 'dist/launcher.js';
+const MAX_CLOSE_MS = 1000;
+const EXIT_POLL_MS = 25;
 
-const startClient = () => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [LAUNCHER_PATH] });
-  const client = new Client({ name: 'conformance-probe', version: '1.0.0' });
-  return { client, transport };
+const processAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const waitForExit = async (pid: number, deadline: number): Promise<void> => {
+  while (processAlive(pid) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, EXIT_POLL_MS));
+  }
 };
 
 describe('launcher with the official SDK client', () => {
-  let closeClient: () => Promise<void> = () => Promise.resolve();
+  const cleanups: (() => Promise<void>)[] = [];
 
   beforeAll(async () => {
     await buildAll();
   });
 
   afterEach(async () => {
-    await closeClient();
+    for (const cleanup of cleanups.splice(0)) await cleanup();
   });
+
+  const startClient = (): { readonly client: Client; readonly transport: StdioClientTransport } => {
+    const transport = new StdioClientTransport({ command: process.execPath, args: [LAUNCHER_PATH] });
+    const client = new Client({ name: 'conformance-probe', version: '1.0.0' });
+    cleanups.push(() => client.close());
+    return { client, transport };
+  };
 
   it('connects, lists vault_info and reports the bridge as unavailable', async () => {
     const { client, transport } = startClient();
-    closeClient = () => client.close();
     await client.connect(transport);
 
     const listed = await client.listTools();
@@ -36,27 +53,29 @@ describe('launcher with the official SDK client', () => {
     expect(called.content).toEqual([{ type: 'text', text: BRIDGE_UNAVAILABLE_TEXT }]);
   });
 
-  it('ends the process when the client closes', async () => {
+  it('answers a call whose argument holds U+2028 and U+2029', async () => {
     const { client, transport } = startClient();
-    closeClient = () => Promise.resolve();
+    await client.connect(transport);
+
+    const called = await client.callTool({ name: 'vault_info', arguments: { text: 'one two three' } }, undefined, {
+      timeout: 5000,
+    });
+    expect(called.isError).toBe(true);
+    expect(called.content).toEqual([{ type: 'text', text: BRIDGE_UNAVAILABLE_TEXT }]);
+  });
+
+  it('ends the process promptly when the client closes', async () => {
+    const { client, transport } = startClient();
     await client.connect(transport);
     const pid = transport.pid;
     expect(pid).not.toBeNull();
+    if (pid === null) return;
 
+    const started = Date.now();
     await client.close();
+    await waitForExit(pid, started + MAX_CLOSE_MS);
 
-    const alive = (): boolean => {
-      try {
-        process.kill(pid ?? 0, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    const deadline = Date.now() + 5000;
-    while (alive() && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    expect(alive()).toBe(false);
+    expect(processAlive(pid)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(MAX_CLOSE_MS);
   });
 });

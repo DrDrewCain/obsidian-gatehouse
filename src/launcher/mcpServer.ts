@@ -41,7 +41,7 @@ const INVALID_PARAMS = -32602;
 
 const UNKNOWN_CLIENT: ClientInfo = { name: 'unknown', version: '0' };
 
-type RequestId = string | number | null;
+type RequestId = string | number;
 type Reply = { readonly result: unknown } | { readonly error: { readonly code: number; readonly message: string } };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -50,7 +50,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isRequestId = (value: unknown): value is string | number =>
   typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
 
-const encode = (id: RequestId, reply: Reply): string => JSON.stringify({ jsonrpc: '2.0', id, ...reply });
+const encode = (id: RequestId | undefined, reply: Reply): string =>
+  JSON.stringify(id === undefined ? { jsonrpc: '2.0', ...reply } : { jsonrpc: '2.0', id, ...reply });
 
 const failure = (code: number, message: string): Reply => ({ error: { code, message } });
 
@@ -79,6 +80,8 @@ const describeTool = (tool: ToolDefinition) => ({
   annotations: tool.annotations,
 });
 
+export const UNREADABLE_LINE_REPLY: string = encode(undefined, failure(PARSE_ERROR, 'Parse error'));
+
 const INTERNAL_OUTCOME: ToolOutcome = {
   content: [{ type: 'text', text: INTERNAL_MESSAGE }],
   isError: true,
@@ -102,7 +105,7 @@ export const createMcpServer = (deps: McpServerDeps): McpServer => {
     }
     const name = params['name'];
     const tool = deps.tools.find((candidate) => candidate.name === name);
-    if (tool === undefined) return failure(INVALID_PARAMS, `Unknown tool: ${name}`);
+    if (tool === undefined) return failure(INVALID_PARAMS, 'Unknown tool');
     return { result: await runTool(tool, params['arguments'] ?? {}) };
   };
 
@@ -129,16 +132,21 @@ export const createMcpServer = (deps: McpServerDeps): McpServer => {
     }
   };
 
+  const invalidRequest = (id: unknown): string =>
+    encode(isRequestId(id) ? id : undefined, failure(INVALID_REQUEST, 'Invalid Request'));
+
+  const isReplyShaped = (message: Record<string, unknown>): boolean =>
+    message['method'] === undefined && message['id'] !== undefined && ('result' in message || 'error' in message);
+
   const handleMessage = async (message: unknown): Promise<string | null> => {
     if (!isRecord(message) || message['jsonrpc'] !== '2.0') {
-      return encode(null, failure(INVALID_REQUEST, 'Invalid Request'));
+      return invalidRequest(isRecord(message) ? message['id'] : undefined);
     }
+    if (isReplyShaped(message)) return null;
     const { id, method, params } = message;
-    if (typeof method !== 'string') {
-      return encode(isRequestId(id) ? id : null, failure(INVALID_REQUEST, 'Invalid Request'));
-    }
+    if (typeof method !== 'string') return invalidRequest(id);
     if (id === undefined) return null;
-    if (!isRequestId(id)) return encode(null, failure(INVALID_REQUEST, 'Invalid Request'));
+    if (!isRequestId(id)) return invalidRequest(id);
     return encode(id, await dispatch(method, params));
   };
 
@@ -147,7 +155,7 @@ export const createMcpServer = (deps: McpServerDeps): McpServer => {
     try {
       message = JSON.parse(line);
     } catch {
-      return encode(null, failure(PARSE_ERROR, 'Parse error'));
+      return encode(undefined, failure(PARSE_ERROR, 'Parse error'));
     }
     return handleMessage(message);
   };

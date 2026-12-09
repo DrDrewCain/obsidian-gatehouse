@@ -25,7 +25,13 @@ const makeServer = (overrides: Partial<McpServerDeps> = {}) =>
     ...overrides,
   });
 
-type Parsed = { readonly id?: unknown; readonly result?: unknown; readonly error?: { readonly code?: unknown } };
+type Parsed = {
+  readonly hasId: boolean;
+  readonly id: unknown;
+  readonly result: unknown;
+  readonly errorCode: unknown;
+  readonly errorMessage: unknown;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -33,7 +39,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const parseReply = (reply: string | null): Parsed => {
   const parsed: unknown = JSON.parse(reply ?? 'null');
   if (!isRecord(parsed)) throw new Error('reply is not an object');
-  return parsed;
+  const error = parsed['error'];
+  return {
+    hasId: 'id' in parsed,
+    id: parsed['id'],
+    result: parsed['result'],
+    errorCode: isRecord(error) ? error['code'] : undefined,
+    errorMessage: isRecord(error) ? error['message'] : undefined,
+  };
 };
 
 const send = async (server: ReturnType<typeof createMcpServer>, message: unknown): Promise<Parsed> => {
@@ -41,6 +54,13 @@ const send = async (server: ReturnType<typeof createMcpServer>, message: unknown
   if (reply === null) throw new Error('no reply');
   return parseReply(reply);
 };
+
+const callToolMessage = (id: unknown, name: string) => ({
+  jsonrpc: '2.0',
+  id,
+  method: 'tools/call',
+  params: { name, arguments: {} },
+});
 
 const initialize = (version: string, clientInfo: ClientInfo = { name: 'probe', version: '9.9' }) => ({
   jsonrpc: '2.0',
@@ -99,14 +119,13 @@ describe('createMcpServer', () => {
     expect(callTool).toHaveBeenCalledWith(tool, { a: 1 }, { name: 'probe', version: '9.9' });
   });
 
-  it('rejects an unknown tool with invalid params', async () => {
-    const reply = await send(makeServer(), {
-      jsonrpc: '2.0',
-      id: 4,
-      method: 'tools/call',
-      params: { name: 'nope', arguments: {} },
-    });
-    expect(reply.error?.code).toBe(-32602);
+  it('rejects an unknown tool with a fixed message that omits the name', async () => {
+    const server = makeServer();
+    const reply = await server.handleLine(JSON.stringify(callToolMessage(4, 'secret_tool_name')));
+    const parsed = parseReply(reply);
+    expect(parsed.errorCode).toBe(-32602);
+    expect(parsed.errorMessage).toBe('Unknown tool');
+    expect(reply).not.toContain('secret_tool_name');
   });
 
   it('answers ping with an empty result', async () => {
@@ -116,7 +135,8 @@ describe('createMcpServer', () => {
 
   it('answers an unknown method with method not found', async () => {
     const reply = await send(makeServer(), { jsonrpc: '2.0', id: 6, method: 'resources/list' });
-    expect(reply.error?.code).toBe(-32601);
+    expect(reply.errorCode).toBe(-32601);
+    expect(reply.id).toBe(6);
   });
 
   it('returns null for a message without an id', async () => {
@@ -126,28 +146,64 @@ describe('createMcpServer', () => {
     expect(reply).toBeNull();
   });
 
-  it('answers invalid JSON with a parse error and a null id', async () => {
-    const reply = await makeServer().handleLine('{nope');
-    expect(parseReply(reply)).toMatchObject({ id: null, error: { code: -32700 } });
+  it('does not run a tool called as a notification', async () => {
+    const callTool = vi.fn<McpServerDeps['callTool']>(() => Promise.resolve(okOutcome));
+    const notification = { jsonrpc: '2.0', method: 'tools/call', params: { name: 'vault_info', arguments: {} } };
+    const reply = await makeServer({ callTool }).handleLine(JSON.stringify(notification));
+    expect(reply).toBeNull();
+    expect(callTool).not.toHaveBeenCalled();
   });
 
-  it('answers a JSON array with invalid request', async () => {
-    const reply = await makeServer().handleLine('[]');
-    expect(parseReply(reply)).toMatchObject({ id: null, error: { code: -32600 } });
+  it('answers invalid JSON with a parse error and no id member', async () => {
+    const parsed = parseReply(await makeServer().handleLine('{nope'));
+    expect(parsed.errorCode).toBe(-32700);
+    expect(parsed.hasId).toBe(false);
   });
 
-  it('answers an object without the jsonrpc marker with invalid request', async () => {
-    const reply = await makeServer().handleLine(JSON.stringify({ id: 7, method: 'ping' }));
-    expect(parseReply(reply)).toMatchObject({ error: { code: -32600 } });
+  it('answers a JSON array with invalid request and no id member', async () => {
+    const parsed = parseReply(await makeServer().handleLine('[]'));
+    expect(parsed.errorCode).toBe(-32600);
+    expect(parsed.hasId).toBe(false);
+  });
+
+  it('answers a missing jsonrpc marker with invalid request carrying a string id', async () => {
+    const parsed = parseReply(await makeServer().handleLine(JSON.stringify({ id: 'abc', method: 'ping' })));
+    expect(parsed.errorCode).toBe(-32600);
+    expect(parsed.id).toBe('abc');
+  });
+
+  it('answers a missing jsonrpc marker with invalid request carrying a numeric id', async () => {
+    const parsed = parseReply(await makeServer().handleLine(JSON.stringify({ id: 7, method: 'ping' })));
+    expect(parsed.errorCode).toBe(-32600);
+    expect(parsed.id).toBe(7);
+  });
+
+  it.each([[null], [true], [{}], [[1]]])('refuses an id of an unusable type %j', async (id) => {
+    const parsed = parseReply(await makeServer().handleLine(JSON.stringify({ jsonrpc: '2.0', id, method: 'ping' })));
+    expect(parsed.errorCode).toBe(-32600);
+    expect(parsed.hasId).toBe(false);
+  });
+
+  it('answers a missing jsonrpc marker with no id member when the id is unusable', async () => {
+    const parsed = parseReply(await makeServer().handleLine(JSON.stringify({ id: null, method: 'ping' })));
+    expect(parsed.errorCode).toBe(-32600);
+    expect(parsed.hasId).toBe(false);
+  });
+
+  it('gives no answer to a reply-shaped message', async () => {
+    const server = makeServer();
+    expect(await server.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 9, result: {} }))).toBeNull();
+    expect(
+      await server.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 9, error: { code: -1, message: 'x' } })),
+    ).toBeNull();
   });
 
   it('turns a rejecting callTool into a generic error result', async () => {
     const server = makeServer({ callTool: () => Promise.reject(new Error('secret detail')) });
-    const reply = await server.handleLine(
-      JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'vault_info', arguments: {} } }),
-    );
-    expect(parseReply(reply)).toMatchObject({
-      result: { content: [{ type: 'text', text: INTERNAL_MESSAGE }], isError: true },
+    const reply = await server.handleLine(JSON.stringify(callToolMessage(8, 'vault_info')));
+    expect(parseReply(reply).result).toEqual({
+      content: [{ type: 'text', text: INTERNAL_MESSAGE }],
+      isError: true,
     });
     expect(reply).not.toContain('secret detail');
   });
