@@ -71,6 +71,8 @@ const startsWithSegments = (path: Segments, entry: Segments): boolean =>
 const endsWithSegments = (path: Segments, entry: Segments): boolean =>
   entry.length > 0 && entry.length <= path.length && entry.every((segment, index) => segment === path[path.length - entry.length + index]);
 
+const equalsSegments = (path: Segments, entry: Segments): boolean => entry.length === path.length && startsWithSegments(path, entry);
+
 const formRefusal = (path: string): BridgeError | undefined => {
   if (path.length === 0 || path.length > LIMITS.maxPathLength) return SHAPE;
   if (!isWellFormed(path) || CONTROL_CHARACTER.test(path) || path.includes('\\')) return CHARACTER;
@@ -166,6 +168,26 @@ const segmentsUnder = (base: string, path: string): Segments | undefined => {
   return pathParts.slice(baseParts.length).map(toNfc);
 };
 
+const isAtOrUnder = (base: string, path: string): boolean => segmentsUnder(base, path) !== undefined;
+
+const listedSegments = (listed: string): Segments => listed.split('/').filter(isPresent);
+
+const protectsOtherName = (listed: string, realPath: string, config: PathPolicyConfig, fs: RealPathPort): boolean => {
+  const segments = listedSegments(listed);
+  const judgedListed = segments.map((segment) => judged(toNfc(segment)));
+  const byName = config.protectedNames.some((entry) => endsWithSegments(judgedListed, judgedEntrySegments(entry)));
+  const byPath = config.protectedPaths.some((entry) => equalsSegments(judgedListed, judgedEntrySegments(entry)));
+  if (!byName && !byPath) return false;
+  const location = fs.locate(joinPath(fs.vaultRoot, segments));
+  if (location.kind !== 'real') return false;
+  return (byPath && isAtOrUnder(location.path, realPath)) || (byName && location.path === realPath);
+};
+
+const otherNameRefusal = (realPath: string, purpose: PathPurpose, config: PathPolicyConfig, fs: RealPathPort): BridgeError | undefined => {
+  if (!isChange(purpose)) return undefined;
+  return fs.listedPaths().some((listed) => protectsOtherName(listed, realPath, config, fs)) ? PROTECTED : undefined;
+};
+
 const realPathOf = (segments: Segments, fs: RealPathPort): Result<string, BridgeError> => {
   for (let count = segments.length; count > 0; count -= 1) {
     const location = fs.locate(joinPath(fs.vaultRoot, segments.slice(0, count)));
@@ -215,7 +237,7 @@ const realLocationRefusal = (
   const realPath = realPathOf(segments, fs);
   if (!realPath.ok) return realPath.error;
   const insideRoot = segmentsUnder(fs.vaultRoot, realPath.value);
-  if (insideRoot !== undefined) return ruleRefusal(insideRoot, purpose, config);
+  if (insideRoot !== undefined) return ruleRefusal(insideRoot, purpose, config) ?? otherNameRefusal(realPath.value, purpose, config, fs);
   return outsideRefusal(segments, realPath.value, purpose, config, fs);
 };
 
