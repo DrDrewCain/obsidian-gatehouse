@@ -22,6 +22,7 @@ export const DEFAULT_PROTECTED_NAMES: readonly string[] = ['AGENTS.md', 'CLAUDE.
 
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const NO_BREAK_SPACE = /[\u00a0\u202f]/u;
+const NO_BREAK_SPACES = /[\u00a0\u202f]/gu;
 const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 const NUSKHURI = /[\u2d00-\u2d2d]/gu;
 const NUSKHURI_TO_MKHEDRULI = 0x1c30;
@@ -58,11 +59,13 @@ const toNfc = (text: string): string => text.normalize('NFC');
 
 const withoutIgnorables = (text: string): string => text.replace(DEFAULT_IGNORABLE, '');
 
+const withPlainSpaces = (text: string): string => text.replace(NO_BREAK_SPACES, ' ');
+
 const foldCase = (text: string): string => toNfc(toNfc(text).toLowerCase().toUpperCase().toLowerCase());
 
 const toMkhedruli = (letter: string): string => String.fromCharCode(letter.charCodeAt(0) - NUSKHURI_TO_MKHEDRULI);
 
-const judged = (text: string): string => foldCase(withoutIgnorables(text)).replace(NUSKHURI, toMkhedruli);
+const judged = (text: string): string => foldCase(withPlainSpaces(withoutIgnorables(text))).replace(NUSKHURI, toMkhedruli);
 
 const isPresent = (segment: string): boolean => segment !== '';
 
@@ -123,7 +126,7 @@ const configDirRule: Rule = (segments, _purpose, config) => {
 };
 
 const endsWithSpaceOrDot = (segment: string): boolean => {
-  const visible = withoutIgnorables(segment);
+  const visible = withPlainSpaces(withoutIgnorables(segment));
   return visible.endsWith(' ') || visible.endsWith('.');
 };
 

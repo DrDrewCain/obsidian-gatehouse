@@ -80,8 +80,18 @@ const aliases = createFakeRealPath({
   },
 });
 
-type Setup = 'fixture' | 'aliases';
-const SETUPS: Readonly<Record<Setup, RealPathPort>> = { fixture: fs, aliases };
+const stored = createFakeRealPath({
+  root: '/vault',
+  files: ['/vault/Private\u00a0Stuff/keep.md', '/vault/Tail\u00a0/x.md', '/vault/Notes/a.md', '/vault/Notes/b.md'],
+  links: {
+    '/vault/Shortcut': '/vault/Private\u00a0Stuff',
+    '/vault/T': '/vault/Tail\u00a0',
+    '/vault/Agent\u202fRules.md': '/vault/Notes/a.md',
+  },
+});
+
+type Setup = 'fixture' | 'aliases' | 'stored';
+const SETUPS: Readonly<Record<Setup, RealPathPort>> = { fixture: fs, aliases, stored };
 
 const DEFAULTS: PathPolicyConfig = {
   configDir: '.obsidian',
@@ -411,6 +421,18 @@ const ROWS: readonly Row[] = [
   { inputs: ['Notes/config/x.md'], purposes: ['read'], config: { configDir: 'config' }, expected: accepted() },
   { inputs: ['~x/a.md'], purposes: ['read'], expected: accepted() },
   { inputs: ['Notes', 'Notes/Sub'], purposes: ['folder'], config: { protectedPaths: ['Notes'] }, expected: accepted() },
+  { inputs: ['Private Stuff/a.md'], purposes: ['write', 'create'], config: { protectedPaths: ['Private\u00a0Stuff'] }, expected: refused('protected') },
+  { inputs: ['Notes/Agent Rules.md'], purposes: ['write', 'create'], config: { protectedNames: ['Agent\u202fRules.md'] }, expected: refused('protected') },
+  { inputs: ['my config/app.md'], purposes: ['read'], config: { configDir: 'my\u00a0config' }, expected: refused('configDir') },
+  { inputs: ['Shortcut/keep.md'], purposes: ['write', 'create'], setup: 'stored', config: { protectedPaths: ['Private Stuff'] }, expected: refused('protected') },
+  { inputs: ['Shortcut/keep.md'], purposes: ['read'], setup: 'stored', config: { protectedPaths: ['Private Stuff'] }, expected: accepted() },
+  { inputs: ['Shortcut/keep.md'], purposes: ['write'], setup: 'stored', expected: accepted() },
+  { inputs: ['T/x.md'], purposes: ['read', 'write'], setup: 'stored', expected: refused('trailing') },
+  { inputs: ['T'], purposes: ['folder'], setup: 'stored', expected: refused('trailing') },
+  { inputs: ['Notes/a.md'], purposes: ['write', 'create'], setup: 'stored', config: { protectedNames: ['Agent Rules.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/b.md'], purposes: ['write'], setup: 'stored', config: { protectedNames: ['Agent Rules.md'] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['read'], setup: 'stored', config: { protectedNames: ['Agent Rules.md'] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], setup: 'stored', config: { protectedNames: [] }, expected: accepted() },
 ];
 
 const CASES = ROWS.flatMap(expand);
