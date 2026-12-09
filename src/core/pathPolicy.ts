@@ -104,7 +104,7 @@ const hasExtension = (fileName: string | undefined, allowed: readonly string[]):
   return extension !== undefined && allowed.includes(extension.toLowerCase());
 };
 
-const isChange = (purpose: PathPurpose): boolean => purpose === 'write' || purpose === 'create';
+const isChange = (purpose: PathPurpose): boolean => purpose !== 'read' && purpose !== 'folder';
 
 const invisibleOnlyRule: Rule = (segments) => (segments.some((segment) => withoutIgnorables(segment) === '') ? INVISIBLE_ONLY : undefined);
 
@@ -173,7 +173,9 @@ const segmentsUnder = (base: string, path: string): Segments | undefined => {
   return pathParts.slice(baseParts.length).map(toNfc);
 };
 
-const isAtOrUnder = (base: string, path: string): boolean => segmentsUnder(base, path) !== undefined;
+const FILE_SYSTEM_ROOT = '/';
+
+const isAtOrUnder = (base: string, path: string): boolean => base === FILE_SYSTEM_ROOT || segmentsUnder(base, path) !== undefined;
 
 const listedSegments = (listed: string): Segments => listed.split('/').filter(isPresent);
 
@@ -217,6 +219,7 @@ const linkedFolderRefusal = (
 ): BridgeError | undefined => {
   const location = fs.locate(joinPath(fs.vaultRoot, segments.slice(0, entryLength)));
   if (location.kind !== 'real') return LINKED_FOLDER_MISSING;
+  if (location.path === FILE_SYSTEM_ROOT) return NOT_UNDER_LINKED_FOLDER;
   const relative = segmentsUnder(location.path, realPath);
   if (relative === undefined) return NOT_UNDER_LINKED_FOLDER;
   return ruleRefusal(relative, purpose, config);

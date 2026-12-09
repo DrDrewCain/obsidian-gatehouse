@@ -590,6 +590,56 @@ describe('checkPath', () => {
     expect(recording.asked).toStrictEqual(['/vault/Notes/a.md', '/vault/Cafe\u0301.md']);
   });
 
+  const answeringFrom =
+    (answers: ReadonlyMap<string, RealLocation>) =>
+    (absolutePath: string): RealLocation =>
+      answers.get(absolutePath) ?? { kind: 'absent' };
+
+  const protectedRootPort: RealPathPort = {
+    vaultRoot: '/vault',
+    locate: answeringFrom(
+      new Map<string, RealLocation>([
+        ['/vault/R', { kind: 'real', path: '/' }],
+        ['/vault/Notes', { kind: 'real', path: '/vault/Notes' }],
+        ['/vault/Notes/a.md', { kind: 'real', path: '/vault/Notes/a.md' }],
+      ]),
+    ),
+    listedPaths: () => ['R', 'Notes', 'Notes/a.md'],
+  };
+
+  it('protects everything when a protected path leads to the root of the file system', () => {
+    const config = { ...DEFAULTS, protectedPaths: ['R'] };
+    expect(checkPath('Notes/a.md', 'write', config, protectedRootPort)).toStrictEqual(err(RULES.protected));
+    expect(checkPath('Notes/a.md', 'read', config, protectedRootPort)).toStrictEqual(ok('Notes/a.md'));
+  });
+
+  it('protects only the root of the file system when a protected name leads to it', () => {
+    const config = { ...DEFAULTS, protectedNames: ['R'], protectedPaths: [] };
+    expect(checkPath('Notes/a.md', 'write', config, protectedRootPort)).toStrictEqual(ok('Notes/a.md'));
+  });
+
+  const linkedRootPort: RealPathPort = {
+    vaultRoot: '/vault',
+    locate: answeringFrom(
+      new Map<string, RealLocation>([
+        ['/vault/L', { kind: 'real', path: '/' }],
+        ['/vault/L/etc', { kind: 'real', path: '/etc' }],
+        ['/vault/L/etc/hosts.md', { kind: 'real', path: '/etc/hosts.md' }],
+      ]),
+    ),
+    listedPaths: () => [],
+  };
+
+  it.each([
+    { purpose: 'read', path: 'L/etc/hosts.md' },
+    { purpose: 'read', path: 'L/none.md' },
+    { purpose: 'folder', path: 'L' },
+    { purpose: 'folder', path: 'L/etc' },
+  ] as const)('refuses to $purpose $path through a linked folder that is the root of the file system', ({ purpose, path }) => {
+    const config = { ...DEFAULTS, readableLinkedFolders: ['L'] };
+    expect(checkPath(path, purpose, config, linkedRootPort)).toStrictEqual(err(RULES.notUnderLinkedFolder));
+  });
+
   it('drops the empty segments of a listed path', () => {
     const recording = recordingPort({ ...aliases, listedPaths: () => ['', '/', 'Team//CLAUDE.md'] });
     expect(checkPath('Notes/plain.md', 'write', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/plain.md'));
