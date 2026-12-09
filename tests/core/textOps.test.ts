@@ -83,7 +83,6 @@ describe('findSection', () => {
     { name: 'a section that runs past deeper headings to the end', current: '# A\n## B\nx\n', heading: 'A', expected: { start: 0, end: 3, level: 1 } },
     { name: 'a heading after a closed tilde fence', current: '~~~\n# Hidden\n~~~\n# Shown\n', heading: 'Shown', expected: { start: 3, end: 4, level: 1 } },
     { name: 'a heading after a longer closing fence', current: '```\n# Hidden\n````\n# Shown\n', heading: 'Shown', expected: { start: 3, end: 4, level: 1 } },
-    { name: 'a heading by its text and a run of marks after a tab', current: '## A\t##\nx\n', heading: 'A\t##', expected: { start: 0, end: 2, level: 2 } },
     { name: 'a heading after a line of --- that is not the first line', current: 'x\n---\n# A\n---\n', heading: 'A', expected: { start: 2, end: 4, level: 1 } },
     { name: 'a heading after a line of two backticks, which opens no fence', current: '``\n# A\nx\n', heading: 'A', expected: { start: 1, end: 3, level: 1 } },
     { name: 'a heading after an unclosed ---', current: '---\n# A\nx\n', heading: 'A', expected: { start: 1, end: 3, level: 1 } },
@@ -100,14 +99,49 @@ describe('findSection', () => {
     { name: 'a heading after a closing fence that is too short', current: '````\n```\n# A\n````\n' },
     { name: 'a heading after a closing fence of the other character', current: '```\n~~~\n# A\n```\n' },
     { name: 'a heading after a closing fence with text after it', current: '```\n``` x\n# A\n```\n' },
-    { name: 'a heading after an indented closing fence', current: '```\n   ```\n# A\n' },
-    { name: 'a heading after a closing fence with a space after it', current: '```\n``` \n# A\n' },
-    { name: 'a heading whose run of marks follows a tab', current: '## A\t##\n' },
     { name: 'a heading inside a fence that never closes', current: '```\n# A\n' },
     { name: 'a heading-like line inside the front matter', current: '---\n# A\n---\n# B\n' },
     { name: 'the empty note', current: '' },
   ])('is NOT_FOUND for $name', ({ current }) => {
     expect(codeOf(findSection(current, 'A'))).toBe('NOT_FOUND');
+  });
+
+  const closedFences = [
+    { name: 'a block in a list', document: '- item\n  ```\n  # Hidden\n  ```\n# Shown\n', shown: { start: 4, end: 5, level: 1 } },
+    { name: 'a closer with spaces around it', document: '```\n# Hidden\n   ``` \t\n# Shown\n', shown: { start: 3, end: 4, level: 1 } },
+    { name: 'a longer closer of backticks', document: '```\n# Hidden\n````\n# Shown\n', shown: { start: 3, end: 4, level: 1 } },
+    { name: 'a longer closer of tildes', document: '~~~\n# Hidden\n~~~~\n# Shown\n', shown: { start: 3, end: 4, level: 1 } },
+  ];
+
+  const openFences = [
+    { name: 'a closer after four spaces', document: '```\n# Hidden\n    ```\n# Shown\n' },
+    { name: 'a closer with text after it', document: '```\n# Hidden\n``` x\n# Shown\n' },
+    { name: 'a shorter closer', document: '````\n# Hidden\n```\n# Shown\n' },
+    { name: 'a closer of the other character', document: '```\n# Hidden\n~~~\n# Shown\n' },
+  ];
+
+  it.each(closedFences)('finds Shown after $name', ({ document, shown }) => {
+    expect(findSection(document, 'Shown')).toEqual(ok(shown));
+  });
+
+  it.each(openFences)('is NOT_FOUND for Shown after $name', ({ document }) => {
+    expect(codeOf(findSection(document, 'Shown'))).toBe('NOT_FOUND');
+  });
+
+  it.each([...closedFences, ...openFences])('is NOT_FOUND for Hidden in a block with $name', ({ document }) => {
+    expect(codeOf(findSection(document, 'Hidden'))).toBe('NOT_FOUND');
+  });
+
+  it('finds a heading after a line of backticks with another backtick on it, which opens nothing', () => {
+    expect(findSection('```a``` b\n# Shown\n', 'Shown')).toEqual(ok({ start: 1, end: 2, level: 1 }));
+  });
+
+  it('is NOT_FOUND for a heading after a line of tildes with more tildes on it, which opens a block', () => {
+    expect(codeOf(findSection('~~~a~~~ b\n# Hidden\n', 'Hidden'))).toBe('NOT_FOUND');
+  });
+
+  it('finds a heading whose closing run follows a tab, with level 2', () => {
+    expect(findSection('## A\t##\nx\n', 'A')).toEqual(ok({ start: 0, end: 2, level: 2 }));
   });
 });
 
@@ -143,6 +177,7 @@ describe('insertAfterHeading', () => {
     { name: 'after a heading that ends the note without a line break', current: '# A', heading: 'A', addition: 'two', position: 'end', expected: '# A\n\ntwo\n' },
     { name: 'at the start of a section', current: '# A\n\none\n\n# B\n', heading: 'A', addition: 'two', position: 'start', expected: '# A\n\ntwo\n\none\n\n# B\n' },
     { name: 'at the start of a section that holds only a blank line', current: '# A\n\n# B\n', heading: 'A', addition: 'two', position: 'start', expected: '# A\n\ntwo\n\n# B\n' },
+    { name: 'at the start of a last section with no body', current: '# A\n', heading: 'A', addition: 'two', position: 'start', expected: '# A\n\ntwo\n' },
     { name: 'in a note with CRLF line breaks', current: '# A\r\n\r\none\r\n', heading: 'A', addition: 'two\nthree', position: 'end', expected: '# A\r\n\r\none\r\n\r\ntwo\r\nthree\r\n' },
     { name: 'at the end, dropping trailing lines of spaces and tabs', current: '# A\none\n  \n\t\n# B\n', heading: 'A', addition: 'two', position: 'end', expected: '# A\none\n\ntwo\n\n# B\n' },
     { name: 'at the end, with an addition that ends in several line breaks', current: '# A\none\n# B\n', heading: 'A', addition: 'two\r\n\r\n', position: 'end', expected: '# A\none\n\ntwo\n\n# B\n' },

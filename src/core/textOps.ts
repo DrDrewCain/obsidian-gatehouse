@@ -10,7 +10,7 @@ type Heading = { readonly level: number; readonly text: string };
 type Found = { readonly index: number; readonly line: Line; readonly heading: Heading };
 type Located = { readonly found: Found; readonly next: Found | undefined; readonly lines: readonly Line[] };
 type Wanted = { readonly level: number | null; readonly text: string };
-type Fence = { readonly marker: string; readonly length: number };
+type Fence = { readonly marker: string; readonly length: number; readonly rest: string };
 type Width = { readonly bytes: number; readonly units: number };
 
 const LF = '\n';
@@ -18,7 +18,8 @@ const CR = '\r';
 const CRLF = '\r\n';
 const FRONT_MATTER = '---';
 const HEADING_MARK = '#';
-const FENCE_MARKERS: readonly string[] = ['`', '~'];
+const BACKTICK = '`';
+const FENCE_MARKERS: readonly string[] = [BACKTICK, '~'];
 const MAX_INDENT = 3;
 const MAX_HEADING_LEVEL = 6;
 const MIN_FENCE_LENGTH = 3;
@@ -78,7 +79,7 @@ const linesOf = (text: string): readonly Line[] => {
 const withoutClosingRun = (content: string): string => {
   const trimmed = withoutTrailing(content, isSpaceOrTab);
   const run = trailingRun(trimmed, isHeadingMark);
-  if (run === 0 || !isSpace(trimmed.charAt(trimmed.length - run - 1))) return trimmed;
+  if (run === 0 || !isSpaceOrTab(trimmed.charAt(trimmed.length - run - 1))) return trimmed;
   return trimmed.slice(0, trimmed.length - run);
 };
 
@@ -99,11 +100,19 @@ const fenceOf = (text: string): Fence | null => {
   if (!FENCE_MARKERS.includes(marker)) return null;
   const length = leadingRun(text, indent, (character) => character === marker);
   if (length < MIN_FENCE_LENGTH) return null;
-  return { marker, length };
+  return { marker, length, rest: text.slice(indent + length) };
 };
 
-const closes = (text: string, opening: Fence): boolean =>
-  text.length >= opening.length && leadingRun(text, 0, (character) => character === opening.marker) === text.length;
+const openerOf = (text: string): Fence | null => {
+  const fence = fenceOf(text);
+  if (fence === null || (fence.marker === BACKTICK && fence.rest.includes(BACKTICK))) return null;
+  return fence;
+};
+
+const closes = (text: string, opening: Fence): boolean => {
+  const fence = fenceOf(text);
+  return fence !== null && fence.marker === opening.marker && fence.length >= opening.length && isBlank(fence.rest);
+};
 
 const frontMatterEnd = (lines: readonly Line[]): number => {
   if (lines[0]?.text !== FRONT_MATTER) return 0;
@@ -121,7 +130,7 @@ const headingsOf = (lines: readonly Line[]): readonly Found[] => {
       if (closes(line.text, fence)) fence = null;
       continue;
     }
-    fence = fenceOf(line.text);
+    fence = openerOf(line.text);
     const heading = fence === null ? headingOf(line.text) : null;
     if (heading !== null) found.push({ index, line, heading });
   }
