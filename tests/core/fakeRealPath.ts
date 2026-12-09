@@ -28,7 +28,10 @@ const listedUnder = (root: string, paths: readonly string[]): readonly string[] 
 
 export const createFakeRealPath = (setup: FakeSetup): RealPathPort => {
   if (setup.root.endsWith('/')) throw new Error('The root of a fake real path must not end with a slash.');
-  const existing = new Set([setup.root, ...setup.files, ...setup.files.flatMap(foldersAbove)]);
+  const foldersAboveLinks = Object.keys(setup.links)
+    .flatMap(foldersAbove)
+    .filter((folder) => folder.startsWith(`${setup.root}/`));
+  const existing = new Set([setup.root, ...setup.files, ...setup.files.flatMap(foldersAbove), ...foldersAboveLinks]);
   const links: readonly Link[] = Object.entries(setup.links);
 
   const follow = (path: string, remaining: number, reachedWholeLink: boolean): RealLocation => {

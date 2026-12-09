@@ -496,7 +496,16 @@ describe('createFakeRealPath', () => {
   });
 
   it('throws for a root that ends with a slash', () => {
-    expect(() => createFakeRealPath({ root: '/v/', files: [], links: {} })).toThrow(Error);
+    expect(() => createFakeRealPath({ root: '/v/', files: [], links: {} })).toThrow(new Error('The root of a fake real path must not end with a slash.'));
+  });
+
+  it.each(Object.entries(SETUPS).map(([name, port]) => ({ name, port })))('locates every path that the $name set-up lists', ({ port }) => {
+    const absent = port.listedPaths().filter((listed) => port.locate(`${port.vaultRoot}/${listed}`).kind === 'absent');
+    expect(absent).toStrictEqual([]);
+  });
+
+  it.each(['/vault/Team', '/vault/Old', '/vault/Journal'])('locates %s, a folder above a link, as a real path', (path) => {
+    expect(aliases.locate(path)).toStrictEqual({ kind: 'real', path });
   });
 });
 
