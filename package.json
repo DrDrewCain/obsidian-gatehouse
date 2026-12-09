@@ -1,0 +1,29 @@
+{
+  "name": "obsidian-gatehouse",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "packageManager": "pnpm@9.9.0",
+  "dependencies": {},
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "oxlint -c .oxlintrc.json --type-aware --deny-warnings --disable-nested-config",
+    "check:source": "oxlint -c .oxlintrc.json --type-aware --disable-nested-config --format json src | node scripts/check-source.mjs",
+    "test": "vitest run",
+    "build": "node build.mjs",
+    "check:bundles": "node scripts/check-bundles.mjs",
+    "check": "pnpm typecheck && pnpm lint && pnpm check:source && pnpm test && pnpm build && pnpm check:bundles"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
