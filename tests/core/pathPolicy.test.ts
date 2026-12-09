@@ -80,8 +80,18 @@ const aliases = createFakeRealPath({
   },
 });
 
-type Setup = 'fixture' | 'aliases';
-const SETUPS: Readonly<Record<Setup, RealPathPort>> = { fixture: fs, aliases };
+const stored = createFakeRealPath({
+  root: '/vault',
+  files: ['/vault/Private\u00a0Stuff/keep.md', '/vault/Tail\u00a0/x.md', '/vault/Notes/a.md', '/vault/Notes/b.md'],
+  links: {
+    '/vault/Shortcut': '/vault/Private\u00a0Stuff',
+    '/vault/T': '/vault/Tail\u00a0',
+    '/vault/Agent\u202fRules.md': '/vault/Notes/a.md',
+  },
+});
+
+type Setup = 'fixture' | 'aliases' | 'stored';
+const SETUPS: Readonly<Record<Setup, RealPathPort>> = { fixture: fs, aliases, stored };
 
 const DEFAULTS: PathPolicyConfig = {
   configDir: '.obsidian',
@@ -93,6 +103,7 @@ const DEFAULTS: PathPolicyConfig = {
 const RULES = {
   shape: { code: 'BAD_REQUEST', message: `The path must be a string of 1 to ${LIMITS.maxPathLength} characters.` },
   character: { code: 'BAD_REQUEST', message: 'The path must not hold a lone surrogate, a control character or a backslash.' },
+  noBreak: { code: 'BAD_REQUEST', message: 'The path must not hold a no-break space.' },
   relative: { code: 'BAD_REQUEST', message: 'The path must be relative to the vault.' },
   segment: { code: 'BAD_REQUEST', message: 'The path must not have an empty segment or a segment of . or ..' },
   segmentBytes: { code: 'BAD_REQUEST', message: `Every segment of the path must be at most ${LIMITS.maxSegmentBytes} bytes in UTF-8.` },
@@ -168,6 +179,7 @@ const expand = (row: Row): readonly Case[] =>
     })),
   );
 
+const EVERY_PURPOSE: readonly PathPurpose[] = ['read', 'write', 'create', 'folder'];
 const NEW_NAME_CHARACTERS: readonly string[] = ['*', '"', '<', '>', ':', '|', '?', '#', '^', '[', ']'];
 const DIRECTION_AND_SEPARATORS: readonly string[] = [
   0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x2028, 0x2029,
@@ -209,6 +221,38 @@ const ROWS: readonly Row[] = [
     purposes: ['read'],
     expected: refused('segmentBytes'),
   },
+  { inputs: ['Notes/a\u00a0b.md', 'Notes\u202f/a.md', '\u00a0.md', 'Notes/a.md\u00a0', 'Notes/a\u00a0'], purposes: EVERY_PURPOSE, expected: refused('noBreak') },
+  { inputs: ['Notes\\a\u00a0.md'], purposes: EVERY_PURPOSE, expected: refused('character') },
+  { inputs: ['/Notes/a\u00a0.md', '~/a\u00a0.md', 'Notes//a\u00a0.md', 'Notes/../a\u00a0.md'], purposes: EVERY_PURPOSE, expected: refused('noBreak') },
+  {
+    inputs: ['Private\u00a0Stuff/new.md', 'Private\u202fStuff/new.md'],
+    purposes: ['write', 'create'],
+    config: { protectedPaths: ['Private Stuff'] },
+    expected: refused('noBreak'),
+  },
+  { inputs: ['Agent\u00a0Rules.md'], purposes: ['create'], config: { protectedNames: ['Agent Rules.md'] }, expected: refused('noBreak') },
+  { inputs: ['Notes/a\u2009b.md', 'Notes/a\u3000b.md', 'Notes/a\u2007b.md', 'Notes/a b.md'], purposes: ['read'], expected: accepted() },
+  {
+    inputs: [
+      'file:/srv/x/a.md',
+      'file:a.md',
+      'file:Notes/a.md',
+      'FILE:/x/a.md',
+      'File:a.md',
+      'fi\u200cle:/x/a.md',
+      '\ufefffile:a.md',
+      '\ufb01le:/x/a.md',
+      'file\u200c:/x/a.md',
+      'file:',
+      'file:/a//b.md',
+    ],
+    purposes: EVERY_PURPOSE,
+    expected: refused('relative'),
+  },
+  { inputs: ['file:\u00a0a.md'], purposes: EVERY_PURPOSE, expected: refused('noBreak') },
+  { inputs: ['file:'], purposes: ['folder'], config: { readableLinkedFolders: ['file:'] }, expected: refused('relative') },
+  { inputs: ['Notes/file:a.md', 'file/a.md', 'filed:a.md', 'my-file:a.md', 'file;a.md'], purposes: ['read'], expected: accepted() },
+  { inputs: ['file.md'], purposes: ['read', 'write', 'create'], expected: accepted() },
   { inputs: ['.obsidian/app.json', '.OBSIDIAN/app.json', '.git/config.md', 'Notes/.hidden.md', '.env.md'], purposes: ['read'], expected: refused('hidden') },
   { inputs: ['Config/app.md'], purposes: ['read'], config: { configDir: 'config' }, expected: refused('configDir') },
   { inputs: ['Notes/c/app.md'], purposes: ['read'], config: { configDir: 'config' }, expected: refused('configDir') },
@@ -377,6 +421,18 @@ const ROWS: readonly Row[] = [
   { inputs: ['Notes/config/x.md'], purposes: ['read'], config: { configDir: 'config' }, expected: accepted() },
   { inputs: ['~x/a.md'], purposes: ['read'], expected: accepted() },
   { inputs: ['Notes', 'Notes/Sub'], purposes: ['folder'], config: { protectedPaths: ['Notes'] }, expected: accepted() },
+  { inputs: ['Private Stuff/a.md'], purposes: ['write', 'create'], config: { protectedPaths: ['Private\u00a0Stuff'] }, expected: refused('protected') },
+  { inputs: ['Notes/Agent Rules.md'], purposes: ['write', 'create'], config: { protectedNames: ['Agent\u202fRules.md'] }, expected: refused('protected') },
+  { inputs: ['my config/app.md'], purposes: ['read'], config: { configDir: 'my\u00a0config' }, expected: refused('configDir') },
+  { inputs: ['Shortcut/keep.md'], purposes: ['write', 'create'], setup: 'stored', config: { protectedPaths: ['Private Stuff'] }, expected: refused('protected') },
+  { inputs: ['Shortcut/keep.md'], purposes: ['read'], setup: 'stored', config: { protectedPaths: ['Private Stuff'] }, expected: accepted() },
+  { inputs: ['Shortcut/keep.md'], purposes: ['write'], setup: 'stored', expected: accepted() },
+  { inputs: ['T/x.md'], purposes: ['read', 'write'], setup: 'stored', expected: refused('trailing') },
+  { inputs: ['T'], purposes: ['folder'], setup: 'stored', expected: refused('trailing') },
+  { inputs: ['Notes/a.md'], purposes: ['write', 'create'], setup: 'stored', config: { protectedNames: ['Agent Rules.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/b.md'], purposes: ['write'], setup: 'stored', config: { protectedNames: ['Agent Rules.md'] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['read'], setup: 'stored', config: { protectedNames: ['Agent Rules.md'] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], setup: 'stored', config: { protectedNames: [] }, expected: accepted() },
 ];
 
 const CASES = ROWS.flatMap(expand);
@@ -440,7 +496,16 @@ describe('createFakeRealPath', () => {
   });
 
   it('throws for a root that ends with a slash', () => {
-    expect(() => createFakeRealPath({ root: '/v/', files: [], links: {} })).toThrow(Error);
+    expect(() => createFakeRealPath({ root: '/v/', files: [], links: {} })).toThrow(new Error('The root of a fake real path must not end with a slash.'));
+  });
+
+  it.each(Object.entries(SETUPS).map(([name, port]) => ({ name, port })))('locates every path that the $name set-up lists', ({ port }) => {
+    const absent = port.listedPaths().filter((listed) => port.locate(`${port.vaultRoot}/${listed}`).kind === 'absent');
+    expect(absent).toStrictEqual([]);
+  });
+
+  it.each(['/vault/Team', '/vault/Old', '/vault/Journal'])('locates %s, a folder above a link, as a real path', (path) => {
+    expect(aliases.locate(path)).toStrictEqual({ kind: 'real', path });
   });
 });
 
@@ -674,6 +739,156 @@ describe('checkPath', () => {
     expect(checkPath('Notes/plain.md', 'write', config, recording.port)).toStrictEqual(ok('Notes/plain.md'));
     expect(recording.asked).toStrictEqual(['/vault/Notes/plain.md']);
   });
+
+  const real = (path: string): RealLocation => ({ kind: 'real', path });
+  const NOT_REAL: readonly RealLocation[] = [{ kind: 'absent' }, { kind: 'unresolved' }];
+
+  const oneAnswerPort = (answer: RealLocation): RealPathPort => ({
+    vaultRoot: '/vault',
+    locate: answeringFrom(
+      new Map<string, RealLocation>([
+        ['/vault/P', answer],
+        ['/vault/N.md', answer],
+        ['/vault/Notes', real('/vault/Notes')],
+        ['/vault/Notes/a.md', real('/vault/Notes/a.md')],
+      ]),
+    ),
+    listedPaths: () => ['P', 'N.md', 'Notes', 'Notes/a.md'],
+  });
+
+  type AnswerCase = { readonly answer: string; readonly port: RealPathPort; readonly expected: Result<string, BridgeError> };
+
+  const showAnswer = (answer: RealLocation): string => (answer.kind === 'real' ? `the real path ${show(answer.path)}` : answer.kind);
+
+  const answerCases = (answers: readonly RealLocation[], expected: Result<string, BridgeError>): readonly AnswerCase[] =>
+    answers.map((answer) => ({ answer: showAnswer(answer), port: oneAnswerPort(answer), expected }));
+
+  const BY_PATH: PathPolicyConfig = { ...DEFAULTS, protectedNames: [], protectedPaths: ['P'] };
+  const BY_NAME: PathPolicyConfig = { ...DEFAULTS, protectedNames: ['N.md'], protectedPaths: [] };
+
+  it.each([
+    ...answerCases(
+      ['/', '/vault', '/vault/Notes', '/vault/Notes/a.md', '/vault/notes', '/VAULT/NOTES/A.MD', '/vault/Notes/', '/vault/', '//', '/vault//Notes', 'vault/Notes'].map(real),
+      err(RULES.protected),
+    ),
+    ...answerCases([...['/vault/Note', '/vault/Notes/a', '/vault/Notes/a.md/x', '/other/Notes', ''].map(real), ...NOT_REAL], ok('Notes/a.md')),
+  ])('protects what equals or lies under the real path of a protected path, judged segment by segment: $answer', ({ port, expected }) => {
+    expect(checkPath('Notes/a.md', 'write', BY_PATH, port)).toStrictEqual(expected);
+  });
+
+  it('does not protect a read under the real path of a protected path', () => {
+    expect(checkPath('Notes/a.md', 'read', BY_PATH, oneAnswerPort(real('/')))).toStrictEqual(ok('Notes/a.md'));
+  });
+
+  it.each([
+    ...answerCases(['/vault/Notes/a.md', '/vault/Notes/A.md', '/vault/Notes/a.md/', '/VAULT/notes/A.MD', 'vault/Notes/a.md'].map(real), err(RULES.protected)),
+    ...answerCases([...['/vault/Notes', '/vault', '/', ''].map(real), ...NOT_REAL], ok('Notes/a.md')),
+  ])('protects only what equals the real path of a protected name, judged segment by segment: $answer', ({ port, expected }) => {
+    expect(checkPath('Notes/a.md', 'write', BY_NAME, port)).toStrictEqual(expected);
+  });
+
+  type Spelling = 'stored' | 'asked';
+
+  const volumeKey = (path: string): string => path.normalize('NFC').toLowerCase();
+
+  const VOLUME_PATHS: readonly string[] = ['/vault', '/vault/Notes', '/vault/Notes/guide.md', '/vault/Notes/plain.md', '/vault/Notes/Cafe\u0301.md'];
+
+  const VOLUME_LINKS: ReadonlyMap<string, string> = new Map([
+    ['/vault/agents.md', '/vault/Notes/guide.md'],
+    ['/vault/priv', '/vault/Notes'],
+    ['/vault/claude.md', '/vault/Notes/Cafe\u0301.md'],
+  ]);
+
+  const volumePort = (spelling: Spelling, links: ReadonlyMap<string, string>): RealPathPort => {
+    const storedByKey = new Map(VOLUME_PATHS.map((path): readonly [string, string] => [volumeKey(path), path]));
+    const inSpelling = (asked: string): RealLocation => {
+      const storedPath = storedByKey.get(volumeKey(asked));
+      if (storedPath === undefined) return { kind: 'absent' };
+      return real(spelling === 'stored' ? storedPath : asked);
+    };
+    return {
+      vaultRoot: '/vault',
+      locate: (absolutePath) => inSpelling(links.get(volumeKey(absolutePath)) ?? absolutePath),
+      listedPaths: () => ['AGENTS.md', 'CLAUDE.md', 'Priv', 'Notes', 'Notes/guide.md', 'Notes/plain.md', 'Notes/Cafe\u0301.md'],
+    };
+  };
+
+  const storedVolume = volumePort('stored', VOLUME_LINKS);
+  const askedVolume = volumePort('asked', VOLUME_LINKS);
+  const otherTextVolume = volumePort('asked', new Map([...VOLUME_LINKS, ['/vault/agents.md', '/vault/notes/GUIDE.md']]));
+
+  const AGENTS_NAME: PathPolicyConfig = { ...DEFAULTS, protectedNames: ['AGENTS.md'] };
+  const PRIV_PATH: PathPolicyConfig = { ...DEFAULTS, protectedNames: [], protectedPaths: ['Priv'] };
+  const CLAUDE_NAME: PathPolicyConfig = { ...DEFAULTS, protectedNames: ['CLAUDE.md'] };
+
+  const volumeCase = (volume: string, port: RealPathPort, config: PathPolicyConfig, purpose: PathPurpose, path: string) => ({
+    title: `${volume}, ${purpose} ${show(path)}`,
+    port,
+    config,
+    purpose,
+    path,
+  });
+
+  it.each([
+    volumeCase('stored spelling', storedVolume, AGENTS_NAME, 'write', 'Notes/guide.md'),
+    volumeCase('stored spelling', storedVolume, AGENTS_NAME, 'write', 'notes/GUIDE.md'),
+    volumeCase('stored spelling', storedVolume, PRIV_PATH, 'write', 'notes/plain.md'),
+    volumeCase('stored spelling', storedVolume, CLAUDE_NAME, 'write', 'Notes/Caf\u00e9.md'),
+    volumeCase('asked spelling', askedVolume, AGENTS_NAME, 'write', 'Notes/guide.md'),
+    volumeCase('asked spelling', askedVolume, AGENTS_NAME, 'write', 'notes/guide.md'),
+    volumeCase('asked spelling', askedVolume, AGENTS_NAME, 'write', 'Notes/GUIDE.md'),
+    volumeCase('asked spelling', askedVolume, AGENTS_NAME, 'create', 'NOTES/Guide.md'),
+    volumeCase('asked spelling', askedVolume, PRIV_PATH, 'write', 'notes/plain.md'),
+    volumeCase('asked spelling', askedVolume, PRIV_PATH, 'write', 'Notes/plain.md'),
+    volumeCase('asked spelling', askedVolume, CLAUDE_NAME, 'write', 'Notes/Caf\u00e9.md'),
+    volumeCase('asked spelling with another link text', otherTextVolume, AGENTS_NAME, 'write', 'Notes/guide.md'),
+  ])('protects another name of a protected file whatever its letter case and form: $title', ({ port, config, purpose, path }) => {
+    expect(checkPath(path, purpose, config, port)).toStrictEqual(err(RULES.protected));
+  });
+
+  it.each([
+    { purpose: 'write', path: 'Notes/plain.md' },
+    { purpose: 'read', path: 'notes/guide.md' },
+  ] as const)('accepts what is not another name of a protected file whatever its letter case and form: $purpose $path', ({ purpose, path }) => {
+    expect(checkPath(path, purpose, AGENTS_NAME, askedVolume)).toStrictEqual(ok(path));
+  });
+
+  const upperCaseRootPort: RealPathPort = {
+    vaultRoot: '/vault',
+    locate: answeringFrom(new Map<string, RealLocation>([['/vault/Up.md', real('/VAULT/Notes/a.md')]])),
+    listedPaths: () => ['Up.md'],
+  };
+
+  it.each([
+    { purpose: 'read', expected: err(RULES.outside) },
+    { purpose: 'write', expected: err(RULES.outsideChange) },
+    { purpose: 'create', expected: err(RULES.outsideChange) },
+  ] as const)('does not count a real path that differs from the root in letter case as in the vault: $purpose', ({ purpose, expected }) => {
+    expect(checkPath('Up.md', purpose, DEFAULTS, upperCaseRootPort)).toStrictEqual(expected);
+  });
+
+  it('reads the list of the vault anew for every change', () => {
+    const listings: (readonly string[])[] = [];
+    const port: RealPathPort = {
+      vaultRoot: '/vault',
+      locate: answeringFrom(
+        new Map<string, RealLocation>([
+          ['/vault/AGENTS.md', real('/vault/Notes/guide.md')],
+          ['/vault/Notes/guide.md', real('/vault/Notes/guide.md')],
+          ['/vault/Notes', real('/vault/Notes')],
+        ]),
+      ),
+      listedPaths: () => {
+        const listed = listings.length === 0 ? [] : ['AGENTS.md'];
+        listings.push(listed);
+        return listed;
+      },
+    };
+    const config = { ...DEFAULTS, protectedNames: ['AGENTS.md'] };
+    expect(checkPath('Notes/guide.md', 'write', config, port)).toStrictEqual(ok('Notes/guide.md'));
+    expect(checkPath('Notes/guide.md', 'write', config, port)).toStrictEqual(err(RULES.protected));
+    expect(listings).toHaveLength(2);
+  });
 });
 
 describe('normalizeVaultPath', () => {
@@ -690,8 +905,66 @@ describe('normalizeVaultPath', () => {
     { name: 'a path starting with /', input: '/Notes/a.md', rule: 'relative' },
     { name: 'a path with a .. segment', input: 'Notes/../a.md', rule: 'segment' },
     { name: 'a path holding a backslash', input: 'Notes\\a.md', rule: 'character' },
+    { name: 'a path holding a no-break space', input: 'Notes/a\u00a0b.md', rule: 'noBreak' },
+    { name: 'a path whose first segment begins with file:', input: 'file:a.md', rule: 'relative' },
     { name: 'a segment past 255 bytes after NFC', input: '\u0958'.repeat(84) + '.md', rule: 'segmentBytes' },
   ] as const)('refuses $name', ({ input, rule }) => {
     expect(normalizeVaultPath(input)).toStrictEqual(err(RULES[rule]));
+  });
+});
+
+const asTheAppKeepsIt = (path: string): string =>
+  path
+    .replace(/[/\\]+/gu, '/')
+    .replace(/^\/|\/$/gu, '')
+    .replace(/[\u00a0\u202f]/gu, ' ')
+    .normalize('NFC');
+
+const SAMPLE_SEGMENTS: readonly string[] = [
+  'Notes',
+  'a.md',
+  'b.md',
+  'Sub',
+  'x y.md',
+  'x\u00a0y.md',
+  'x\u202fy.md',
+  'x\u2009y.md',
+  '\u00a0a.md',
+  'a.md\u00a0',
+  ' a.md',
+  'a.md ',
+  'Cafe\u0301.md',
+  'file:',
+  'FILE:',
+  'file:a.md',
+  'fi\u200cle:',
+  'a\\b.md',
+  '',
+  '.',
+  '..',
+  '~',
+  '.hidden.md',
+  'AGENTS.md',
+  'a\u200cb.md',
+  '\u10d0.md',
+  'a.md.',
+  'board.canvas',
+];
+
+const samplePaths = (segmentCount: number): readonly string[] =>
+  segmentCount === 1 ? SAMPLE_SEGMENTS : samplePaths(segmentCount - 1).flatMap((path) => SAMPLE_SEGMENTS.map((segment) => `${path}/${segment}`));
+
+describe('accepted paths', () => {
+  it('have one / between segments and none at either end, no no-break space, the NFC form and no leading file:', () => {
+    const results = [1, 2, 3]
+      .flatMap(samplePaths)
+      .flatMap((path) => [normalizeVaultPath(path), ...EVERY_PURPOSE.map((purpose) => checkPath(path, purpose, DEFAULTS, fs))]);
+    const acceptedPaths = results.flatMap((result) => (result.ok ? [result.value] : []));
+    const offending = acceptedPaths.filter(
+      (path) => path !== asTheAppKeepsIt(path) || path.startsWith('file:') || path.includes('\u00a0') || path.includes('\u202f'),
+    );
+    expect(offending).toStrictEqual([]);
+    expect(acceptedPaths.length).toBeGreaterThan(100);
+    expect(results.length - acceptedPaths.length).toBeGreaterThan(100);
   });
 });

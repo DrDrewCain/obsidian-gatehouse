@@ -21,17 +21,21 @@ export const WRITE_EXTENSIONS: readonly string[] = ['md'];
 export const DEFAULT_PROTECTED_NAMES: readonly string[] = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'];
 
 const CONTROL_CHARACTER = /\p{Cc}/u;
+const NO_BREAK_SPACE = /[\u00a0\u202f]/u;
+const NO_BREAK_SPACES = /[\u00a0\u202f]/gu;
 const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 const NUSKHURI = /[\u2d00-\u2d2d]/gu;
 const NUSKHURI_TO_MKHEDRULI = 0x1c30;
 const CREATE_FORBIDDEN_CHARACTERS: readonly string[] = ['*', '"', '<', '>', ':', '|', '?', '#', '^', '[', ']'];
 const DIRECTION_OR_SEPARATOR = /[\p{Bidi_Control}\p{Zl}\p{Zp}]/u;
+const FILE_SCHEME = 'file:';
 
 const badRequest = (message: string): BridgeError => ({ code: 'BAD_REQUEST', message });
 const forbidden = (message: string): BridgeError => ({ code: 'FORBIDDEN_PATH', message });
 
 const SHAPE = badRequest(`The path must be a string of 1 to ${LIMITS.maxPathLength} characters.`);
 const CHARACTER = badRequest('The path must not hold a lone surrogate, a control character or a backslash.');
+const NO_BREAK = badRequest('The path must not hold a no-break space.');
 const RELATIVE = badRequest('The path must be relative to the vault.');
 const SEGMENT = badRequest('The path must not have an empty segment or a segment of . or ..');
 const SEGMENT_BYTES = badRequest(`Every segment of the path must be at most ${LIMITS.maxSegmentBytes} bytes in UTF-8.`);
@@ -55,11 +59,13 @@ const toNfc = (text: string): string => text.normalize('NFC');
 
 const withoutIgnorables = (text: string): string => text.replace(DEFAULT_IGNORABLE, '');
 
+const withPlainSpaces = (text: string): string => text.replace(NO_BREAK_SPACES, ' ');
+
 const foldCase = (text: string): string => toNfc(toNfc(text).toLowerCase().toUpperCase().toLowerCase());
 
 const toMkhedruli = (letter: string): string => String.fromCharCode(letter.charCodeAt(0) - NUSKHURI_TO_MKHEDRULI);
 
-const judged = (text: string): string => foldCase(withoutIgnorables(text)).replace(NUSKHURI, toMkhedruli);
+const judged = (text: string): string => foldCase(withPlainSpaces(withoutIgnorables(text))).replace(NUSKHURI, toMkhedruli);
 
 const isPresent = (segment: string): boolean => segment !== '';
 
@@ -75,11 +81,14 @@ const endsWithSegments = (path: Segments, entry: Segments): boolean =>
 
 const equalsSegments = (path: Segments, entry: Segments): boolean => entry.length === path.length && startsWithSegments(path, entry);
 
+const beginsWithFileScheme = (segment: string | undefined): boolean => segment !== undefined && judged(segment).startsWith(FILE_SCHEME);
+
 const formRefusal = (path: string): BridgeError | undefined => {
   if (path.length === 0 || path.length > LIMITS.maxPathLength) return SHAPE;
   if (!isWellFormed(path) || CONTROL_CHARACTER.test(path) || path.includes('\\')) return CHARACTER;
+  if (NO_BREAK_SPACE.test(path)) return NO_BREAK;
   const segments = path.split('/');
-  if (path.startsWith('/') || segments[0] === '~') return RELATIVE;
+  if (path.startsWith('/') || segments[0] === '~' || beginsWithFileScheme(segments[0])) return RELATIVE;
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return SEGMENT;
   if (segments.some((segment) => utf8Length(segment) > LIMITS.maxSegmentBytes)) return SEGMENT_BYTES;
   return undefined;
@@ -117,7 +126,7 @@ const configDirRule: Rule = (segments, _purpose, config) => {
 };
 
 const endsWithSpaceOrDot = (segment: string): boolean => {
-  const visible = withoutIgnorables(segment);
+  const visible = withPlainSpaces(withoutIgnorables(segment));
   return visible.endsWith(' ') || visible.endsWith('.');
 };
 
@@ -175,13 +184,16 @@ const segmentsUnder = (base: string, path: string): Segments | undefined => {
 
 const FILE_SYSTEM_ROOT = '/';
 
-const isAtOrUnder = (base: string, path: string): boolean => base === FILE_SYSTEM_ROOT || segmentsUnder(base, path) !== undefined;
+const isLeadingPart = (path: Segments, part: Segments): boolean =>
+  part.length <= path.length && part.every((segment, index) => segment === path[index]);
+
+const judgedRealSegments = (realPath: string): Segments => realPath.split('/').filter(isPresent).map((segment) => judged(toNfc(segment)));
 
 const listedSegments = (listed: string): Segments => listed.split('/').filter(isPresent);
 
 const protectsOtherName = (
   listed: string,
-  realPath: string,
+  judgedRealPath: Segments,
   judgedNames: readonly Segments[],
   judgedPaths: readonly Segments[],
   fs: RealPathPort,
@@ -192,15 +204,18 @@ const protectsOtherName = (
   const byPath = judgedPaths.some((entry) => equalsSegments(judgedListed, entry));
   if (!byName && !byPath) return false;
   const location = fs.locate(joinPath(fs.vaultRoot, segments));
-  if (location.kind !== 'real') return false;
-  return (byPath && isAtOrUnder(location.path, realPath)) || (byName && location.path === realPath);
+  if (location.kind !== 'real' || location.path === '') return false;
+  const answer = judgedRealSegments(location.path);
+  const liesAtOrUnder = isLeadingPart(judgedRealPath, answer);
+  return (byPath && liesAtOrUnder) || (byName && liesAtOrUnder && answer.length === judgedRealPath.length);
 };
 
 const otherNameRefusal = (realPath: string, purpose: PathPurpose, config: PathPolicyConfig, fs: RealPathPort): BridgeError | undefined => {
   if (!isChange(purpose)) return undefined;
   const judgedNames = config.protectedNames.map(judgedEntrySegments);
   const judgedPaths = config.protectedPaths.map(judgedEntrySegments);
-  return fs.listedPaths().some((listed) => protectsOtherName(listed, realPath, judgedNames, judgedPaths, fs)) ? PROTECTED : undefined;
+  const judgedRealPath = judgedRealSegments(realPath);
+  return fs.listedPaths().some((listed) => protectsOtherName(listed, judgedRealPath, judgedNames, judgedPaths, fs)) ? PROTECTED : undefined;
 };
 
 const newFolderRefusal = (segments: Segments, located: number, purpose: PathPurpose): BridgeError | undefined =>
