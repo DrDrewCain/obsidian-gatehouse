@@ -27,6 +27,7 @@ const NUSKHURI = /[\u2d00-\u2d2d]/gu;
 const NUSKHURI_TO_MKHEDRULI = 0x1c30;
 const CREATE_FORBIDDEN_CHARACTERS: readonly string[] = ['*', '"', '<', '>', ':', '|', '?', '#', '^', '[', ']'];
 const DIRECTION_OR_SEPARATOR = /[\p{Bidi_Control}\p{Zl}\p{Zp}]/u;
+const FILE_SCHEME = 'file:';
 
 const badRequest = (message: string): BridgeError => ({ code: 'BAD_REQUEST', message });
 const forbidden = (message: string): BridgeError => ({ code: 'FORBIDDEN_PATH', message });
@@ -77,12 +78,14 @@ const endsWithSegments = (path: Segments, entry: Segments): boolean =>
 
 const equalsSegments = (path: Segments, entry: Segments): boolean => entry.length === path.length && startsWithSegments(path, entry);
 
+const beginsWithFileScheme = (segment: string | undefined): boolean => segment !== undefined && judged(segment).startsWith(FILE_SCHEME);
+
 const formRefusal = (path: string): BridgeError | undefined => {
   if (path.length === 0 || path.length > LIMITS.maxPathLength) return SHAPE;
   if (!isWellFormed(path) || CONTROL_CHARACTER.test(path) || path.includes('\\')) return CHARACTER;
   if (NO_BREAK_SPACE.test(path)) return NO_BREAK;
   const segments = path.split('/');
-  if (path.startsWith('/') || segments[0] === '~') return RELATIVE;
+  if (path.startsWith('/') || segments[0] === '~' || beginsWithFileScheme(segments[0])) return RELATIVE;
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return SEGMENT;
   if (segments.some((segment) => utf8Length(segment) > LIMITS.maxSegmentBytes)) return SEGMENT_BYTES;
   return undefined;
