@@ -21,6 +21,9 @@ export const WRITE_EXTENSIONS: readonly string[] = ['md'];
 export const DEFAULT_PROTECTED_NAMES: readonly string[] = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'];
 
 const CONTROL_CHARACTER = /\p{Cc}/u;
+const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
+const NUSKHURI = /[\u2d00-\u2d2d]/gu;
+const NUSKHURI_TO_MKHEDRULI = 0x1c30;
 const CREATE_FORBIDDEN_CHARACTERS: readonly string[] = ['*', '"', '<', '>', ':', '|', '?', '#', '^', '[', ']'];
 
 const badRequest = (message: string): BridgeError => ({ code: 'BAD_REQUEST', message });
@@ -44,16 +47,23 @@ const OUTSIDE = forbidden('The path leads outside the vault.');
 const OUTSIDE_CHANGE = forbidden('A path that leads outside the vault cannot be changed.');
 const LINKED_FOLDER_MISSING = forbidden('The linked folder cannot be found.');
 const NOT_UNDER_LINKED_FOLDER = forbidden('The path leads outside its linked folder.');
+const INVISIBLE_ONLY = forbidden('A segment of the path holds only invisible characters.');
 
 const toNfc = (text: string): string => text.normalize('NFC');
 
+const withoutIgnorables = (text: string): string => text.replace(DEFAULT_IGNORABLE, '');
+
 const foldCase = (text: string): string => toNfc(toNfc(text).toLowerCase().toUpperCase().toLowerCase());
 
-const entrySegments = (entry: string): Segments =>
-  entry
-    .split('/')
-    .filter((segment) => segment !== '')
-    .map(foldCase);
+const toMkhedruli = (letter: string): string => String.fromCharCode(letter.charCodeAt(0) - NUSKHURI_TO_MKHEDRULI);
+
+const judged = (text: string): string => foldCase(withoutIgnorables(text)).replace(NUSKHURI, toMkhedruli);
+
+const isPresent = (segment: string): boolean => segment !== '';
+
+const entrySegments = (entry: string): Segments => toNfc(entry).split('/').filter(isPresent);
+
+const judgedEntrySegments = (entry: string): Segments => entrySegments(entry).map(judged).filter(isPresent);
 
 const startsWithSegments = (path: Segments, entry: Segments): boolean =>
   entry.length > 0 && entry.length <= path.length && entry.every((segment, index) => segment === path[index]);
@@ -87,20 +97,27 @@ const extensionOf = (fileName: string): string | undefined => {
 
 const hasExtension = (fileName: string | undefined, allowed: readonly string[]): boolean => {
   const extension = fileName === undefined ? undefined : extensionOf(fileName);
-  return extension !== undefined && allowed.some((candidate) => foldCase(candidate) === foldCase(extension));
+  return extension !== undefined && allowed.includes(extension.toLowerCase());
 };
 
 const isChange = (purpose: PathPurpose): boolean => purpose === 'write' || purpose === 'create';
 
-const hiddenRule: Rule = (segments) => (segments.some((segment) => segment.startsWith('.')) ? HIDDEN : undefined);
+const invisibleOnlyRule: Rule = (segments) => (segments.some((segment) => withoutIgnorables(segment) === '') ? INVISIBLE_ONLY : undefined);
+
+const hiddenRule: Rule = (segments) =>
+  segments.some((segment) => withoutIgnorables(segment).startsWith('.')) ? HIDDEN : undefined;
 
 const configDirRule: Rule = (segments, _purpose, config) => {
   const first = segments[0];
-  return first !== undefined && foldCase(first) === foldCase(config.configDir) ? CONFIG_DIR : undefined;
+  return first !== undefined && judged(first) === judged(config.configDir) ? CONFIG_DIR : undefined;
 };
 
-const trailingRule: Rule = (segments) =>
-  segments.some((segment) => segment.endsWith(' ') || segment.endsWith('.')) ? TRAILING : undefined;
+const endsWithSpaceOrDot = (segment: string): boolean => {
+  const visible = withoutIgnorables(segment);
+  return visible.endsWith(' ') || visible.endsWith('.');
+};
+
+const trailingRule: Rule = (segments) => (segments.some(endsWithSpaceOrDot) ? TRAILING : undefined);
 
 const fileNameRule: Rule = (segments, purpose) => (purpose !== 'folder' && segments.length === 0 ? NO_FILE_NAME : undefined);
 
@@ -112,9 +129,9 @@ const extensionRule: Rule = (segments, purpose) => {
 
 const protectedRule: Rule = (segments, purpose, config) => {
   if (!isChange(purpose)) return undefined;
-  const folded = segments.map(foldCase);
-  const isProtectedName = config.protectedNames.some((entry) => endsWithSegments(folded, entrySegments(entry)));
-  const isProtectedPath = config.protectedPaths.some((entry) => startsWithSegments(folded, entrySegments(entry)));
+  const judgedPath = segments.map(judged);
+  const isProtectedName = config.protectedNames.some((entry) => endsWithSegments(judgedPath, judgedEntrySegments(entry)));
+  const isProtectedPath = config.protectedPaths.some((entry) => startsWithSegments(judgedPath, judgedEntrySegments(entry)));
   return isProtectedName || isProtectedPath ? PROTECTED : undefined;
 };
 
@@ -124,7 +141,16 @@ const createCharacterRule: Rule = (segments, purpose) => {
   return CREATE_FORBIDDEN_CHARACTERS.some((character) => fileName.includes(character)) ? CREATE_CHARACTER : undefined;
 };
 
-const RULES: readonly Rule[] = [hiddenRule, configDirRule, trailingRule, fileNameRule, extensionRule, protectedRule, createCharacterRule];
+const RULES: readonly Rule[] = [
+  invisibleOnlyRule,
+  hiddenRule,
+  configDirRule,
+  trailingRule,
+  fileNameRule,
+  extensionRule,
+  protectedRule,
+  createCharacterRule,
+];
 
 const ruleRefusal = (segments: Segments, purpose: PathPurpose, config: PathPolicyConfig): BridgeError | undefined =>
   RULES.reduce<BridgeError | undefined>((refusal, rule) => refusal ?? rule(segments, purpose, config), undefined);
@@ -172,10 +198,9 @@ const outsideRefusal = (
   fs: RealPathPort,
 ): BridgeError | undefined => {
   if (isChange(purpose)) return OUTSIDE_CHANGE;
-  const folded = segments.map(foldCase);
   const refusals = config.readableLinkedFolders
     .map(entrySegments)
-    .filter((entry) => startsWithSegments(folded, entry))
+    .filter((entry) => startsWithSegments(segments, entry))
     .map((entry) => linkedFolderRefusal(entry.length, segments, realPath, purpose, config, fs));
   if (refusals.some((refusal) => refusal === undefined)) return undefined;
   return refusals[0] ?? OUTSIDE;

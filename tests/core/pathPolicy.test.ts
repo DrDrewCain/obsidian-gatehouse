@@ -44,6 +44,9 @@ const fs = createFakeRealPath({
     '/outside/linked/sneak': '/outside/linked-other',
     '/outside/linked/peek.md': '/outside/linked/.hidden/k.md',
     '/outside/linked/dead.md': '/outside/gone.md',
+    '/vault/Linked\u200c': '/outside/linked',
+    '/vault/LINKED': '/outside/other',
+    '/vault/Caf\u00e9': '/outside/linked',
   },
 });
 
@@ -73,6 +76,7 @@ const RULES = {
   outsideChange: { code: 'FORBIDDEN_PATH', message: 'A path that leads outside the vault cannot be changed.' },
   linkedFolderMissing: { code: 'FORBIDDEN_PATH', message: 'The linked folder cannot be found.' },
   notUnderLinkedFolder: { code: 'FORBIDDEN_PATH', message: 'The path leads outside its linked folder.' },
+  invisibleOnly: { code: 'FORBIDDEN_PATH', message: 'A segment of the path holds only invisible characters.' },
 } as const satisfies Record<string, BridgeError>;
 
 type Rule = keyof typeof RULES;
@@ -217,8 +221,9 @@ const ROWS: readonly Row[] = [
   { inputs: ['Linked/c.md'], purposes: ['read'], expected: refused('outside') },
   { inputs: ['Linked/c.md', 'Linked/inner/d.md'], purposes: ['read', 'folder'], config: { readableLinkedFolders: ['Linked'] }, expected: accepted() },
   { inputs: ['Linked'], purposes: ['folder'], config: { readableLinkedFolders: ['Linked'] }, expected: accepted() },
-  { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['linked'] }, expected: accepted() },
   { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked/'] }, expected: accepted() },
+  { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['linked'] }, expected: refused('outside') },
+  { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['LINKED'] }, expected: refused('outside') },
   { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: [''] }, expected: refused('outside') },
   { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['/'] }, expected: refused('outside') },
   {
@@ -236,6 +241,27 @@ const ROWS: readonly Row[] = [
   { inputs: ['AGENT\u017f.md'], purposes: ['read'], expected: accepted() },
   { inputs: ['STRASSE/a.md'], purposes: ['write'], config: { protectedPaths: ['Stra\u00dfe'] }, expected: refused('protected') },
   { inputs: ['\u1e9e/a.md'], purposes: ['write'], config: { protectedPaths: ['ss'] }, expected: refused('protected') },
+  { inputs: ['AGE\u200cNTS.md', '\ufeffAGENTS.md', 'Notes/CLAU\u200cDE.md'], purposes: ['write', 'create'], expected: refused('protected') },
+  { inputs: ['AGENTS\u00ad.md', 'AGE\ufe0fNTS.md'], purposes: ['create'], expected: refused('protected') },
+  { inputs: ['Notes/\u200d.hidden.md'], purposes: ['read'], expected: refused('hidden') },
+  { inputs: ['Notes/Sub.\u200c'], purposes: ['folder'], expected: refused('trailing') },
+  { inputs: ['con\u200cfig/app.md'], purposes: ['read'], config: { configDir: 'config' }, expected: refused('configDir') },
+  { inputs: ['Pri\u200cvate/a.md'], purposes: ['write'], config: { protectedPaths: ['Private'] }, expected: refused('protected') },
+  { inputs: ['Private/a.md'], purposes: ['write'], config: { protectedPaths: ['Pri\u200cvate'] }, expected: refused('protected') },
+  { inputs: ['Notes/\u200c/a.md', '\u3164/a.md'], purposes: ['read'], expected: refused('invisibleOnly') },
+  { inputs: ['Notes/a\u200d.md'], purposes: ['read', 'write'], expected: accepted('Notes/a\u200d.md') },
+  { inputs: ['Notes/a.m\u200cd', 'Notes/a.md\u200d'], purposes: ['read'], expected: refused('notReadable') },
+  { inputs: ['Notes/a.m\u200cd', 'Notes/a.md\u200d'], purposes: ['create'], expected: refused('notWritable') },
+  { inputs: ['\u10a0.md', '\u2d00.md', '\u1c90.md'], purposes: ['write'], config: { protectedNames: ['\u10d0.md'] }, expected: refused('protected') },
+  { inputs: ['\u10d0.md'], purposes: ['write'], config: { protectedNames: ['\u10d1.md'] }, expected: accepted() },
+  { inputs: ['Linked\u200c/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked'] }, expected: refused('outside') },
+  { inputs: ['Linked\u200c/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked\u200c'] }, expected: accepted() },
+  { inputs: ['LINKED/e.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked'] }, expected: refused('outside') },
+  { inputs: ['LINKED/e.md'], purposes: ['read'], config: { readableLinkedFolders: ['LINKED'] }, expected: accepted() },
+  { inputs: ['Caf\u00e9/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Cafe\u0301'] }, expected: accepted() },
+  { inputs: ['Cafe\u0301/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Caf\u00e9'] }, expected: accepted('Caf\u00e9/c.md') },
+  { inputs: ['Notes/a.canva\u017f', 'Notes/a.ba\u017fe'], purposes: ['read'], expected: refused('notReadable') },
+  { inputs: ['Private/a.md'], purposes: ['write'], config: { protectedPaths: ['Private/\u200b'] }, expected: refused('protected') },
 ];
 
 const CASES = ROWS.flatMap(expand);
@@ -331,9 +357,15 @@ describe('checkPath', () => {
 
   it('asks about the linked folder in the spelling of the request, not of the entry', () => {
     const recording = recordingPort(fs);
-    const config = { ...DEFAULTS, readableLinkedFolders: ['LINKED'] };
-    expect(checkPath('Linked/c.md', 'read', config, recording.port)).toStrictEqual(ok('Linked/c.md'));
-    expect(recording.asked).toStrictEqual(['/vault/Linked/c.md', '/vault/Linked']);
+    const config = { ...DEFAULTS, readableLinkedFolders: ['/Cafe\u0301/'] };
+    expect(checkPath('Caf\u00e9/c.md', 'read', config, recording.port)).toStrictEqual(ok('Caf\u00e9/c.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Caf\u00e9/c.md', '/vault/Caf\u00e9']);
+  });
+
+  it('asks about the path as sent, with nothing removed', () => {
+    const recording = recordingPort(fs);
+    expect(checkPath('Notes/a\u200d.md', 'write', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/a\u200d.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Notes/a\u200d.md', '/vault/Notes']);
   });
 
   it('does not ask about the real location when the requested path breaks a rule', () => {
