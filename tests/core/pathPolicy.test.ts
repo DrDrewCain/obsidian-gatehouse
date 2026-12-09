@@ -1,0 +1,425 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_PROTECTED_NAMES, READ_EXTENSIONS, WRITE_EXTENSIONS, checkPath, normalizeVaultPath } from '../../src/core/pathPolicy';
+import type { PathPolicyConfig, PathPurpose } from '../../src/core/pathPolicy';
+import type { RealLocation, RealPathPort } from '../../src/core/ports';
+import { LIMITS } from '../../src/shared/protocol';
+import type { BridgeError } from '../../src/shared/protocol';
+import { err, ok } from '../../src/shared/result';
+import type { Result } from '../../src/shared/result';
+import { createFakeRealPath } from './fakeRealPath';
+
+const fs = createFakeRealPath({
+  root: '/vault',
+  files: [
+    '/vault/Notes/a.md',
+    '/vault/Notes/Sub/b.md',
+    '/vault/Notes/data.txt',
+    '/vault/Notes/Prive\u0301.md',
+    '/vault/AGENTS.md',
+    '/vault/Notes/CLAUDE.md',
+    '/vault/board.canvas',
+    '/vault/.obsidian/app.json',
+    '/vault/config/app.md',
+    '/vault-old/x.md',
+    '/outside/linked/c.md',
+    '/outside/linked/inner/d.md',
+    '/outside/linked/.hidden/k.md',
+    '/outside/linked-other/f.md',
+    '/outside/other/e.md',
+  ],
+  links: {
+    '/vault/Linked': '/outside/linked',
+    '/vault/Notes/cfg': '/vault/.obsidian',
+    '/vault/Notes/c': '/vault/config',
+    '/vault/Notes/alias.md': '/vault/AGENTS.md',
+    '/vault/Notes/note.md': '/vault/Notes/data.txt',
+    '/vault/Notes/p.md': '/vault/Notes/Prive\u0301.md',
+    '/vault/Notes/root.md': '/vault',
+    '/vault/Notes/old': '/vault-old',
+    '/vault/Notes/gone.md': '/outside/missing.md',
+    '/vault/Notes/gonedir': '/outside/nowhere',
+    '/vault/Notes/loop': '/vault/Notes/loop2',
+    '/vault/Notes/loop2': '/vault/Notes/loop',
+    '/outside/linked/escape': '/outside/other',
+    '/outside/linked/sneak': '/outside/linked-other',
+    '/outside/linked/peek.md': '/outside/linked/.hidden/k.md',
+    '/outside/linked/dead.md': '/outside/gone.md',
+    '/vault/Linked\u200c': '/outside/linked',
+    '/vault/LINKED': '/outside/other',
+    '/vault/Caf\u00e9': '/outside/linked',
+  },
+});
+
+const DEFAULTS: PathPolicyConfig = {
+  configDir: '.obsidian',
+  protectedNames: DEFAULT_PROTECTED_NAMES,
+  protectedPaths: [],
+  readableLinkedFolders: [],
+};
+
+const RULES = {
+  shape: { code: 'BAD_REQUEST', message: `The path must be a string of 1 to ${LIMITS.maxPathLength} characters.` },
+  character: { code: 'BAD_REQUEST', message: 'The path must not hold a lone surrogate, a control character or a backslash.' },
+  relative: { code: 'BAD_REQUEST', message: 'The path must be relative to the vault.' },
+  segment: { code: 'BAD_REQUEST', message: 'The path must not have an empty segment or a segment of . or ..' },
+  segmentBytes: { code: 'BAD_REQUEST', message: `Every segment of the path must be at most ${LIMITS.maxSegmentBytes} bytes in UTF-8.` },
+  hidden: { code: 'FORBIDDEN_PATH', message: 'The path goes through a hidden file or folder.' },
+  configDir: { code: 'FORBIDDEN_PATH', message: 'The path is inside the configuration folder.' },
+  trailing: { code: 'FORBIDDEN_PATH', message: 'A segment of the path ends with a space or a dot.' },
+  noFileName: { code: 'FORBIDDEN_PATH', message: 'The path has no file name.' },
+  notReadable: { code: 'FORBIDDEN_PATH', message: 'Only notes, canvases and bases can be read.' },
+  notWritable: { code: 'FORBIDDEN_PATH', message: 'Only Markdown notes can be changed.' },
+  protected: { code: 'FORBIDDEN_PATH', message: 'The path is protected from changes.' },
+  createCharacter: { code: 'FORBIDDEN_PATH', message: 'The file name holds a character that a new note cannot have.' },
+  unresolved: { code: 'FORBIDDEN_PATH', message: 'The path goes through a link whose target cannot be found.' },
+  outside: { code: 'FORBIDDEN_PATH', message: 'The path leads outside the vault.' },
+  outsideChange: { code: 'FORBIDDEN_PATH', message: 'A path that leads outside the vault cannot be changed.' },
+  linkedFolderMissing: { code: 'FORBIDDEN_PATH', message: 'The linked folder cannot be found.' },
+  notUnderLinkedFolder: { code: 'FORBIDDEN_PATH', message: 'The path leads outside its linked folder.' },
+  invisibleOnly: { code: 'FORBIDDEN_PATH', message: 'A segment of the path holds only invisible characters.' },
+} as const satisfies Record<string, BridgeError>;
+
+type Rule = keyof typeof RULES;
+type Labelled = { readonly label: string; readonly value: unknown };
+type Input = string | Labelled;
+type Expected = { readonly kind: 'accepted'; readonly as?: string } | { readonly kind: 'refused'; readonly rule: Rule };
+type Row = {
+  readonly inputs: readonly Input[];
+  readonly purposes: readonly PathPurpose[];
+  readonly config?: Partial<PathPolicyConfig>;
+  readonly expected: Expected;
+};
+type Case = {
+  readonly title: string;
+  readonly input: unknown;
+  readonly purpose: PathPurpose;
+  readonly config: PathPolicyConfig;
+  readonly expected: Result<string, BridgeError>;
+};
+
+const accepted = (as?: string): Expected => (as === undefined ? { kind: 'accepted' } : { kind: 'accepted', as });
+const refused = (rule: Rule): Expected => ({ kind: 'refused', rule });
+const labelled = (label: string, value: unknown): Labelled => ({ label, value });
+
+const show = (value: unknown): string =>
+  (JSON.stringify(value) ?? String(value)).replace(/[^ -~]/gu, (character) => `\\u{${(character.codePointAt(0) ?? 0).toString(16)}}`);
+
+const valueOf = (input: Input): unknown => (typeof input === 'string' ? input : input.value);
+const labelOf = (input: Input): string => (typeof input === 'string' ? show(input) : input.label);
+
+const acceptedPath = (input: Input, as: string | undefined): string => {
+  const value = valueOf(input);
+  if (as !== undefined) return as;
+  if (typeof value === 'string') return value;
+  throw new Error('an accepted row needs a string input');
+};
+
+const expectedResult = (input: Input, expected: Expected): Result<string, BridgeError> =>
+  expected.kind === 'accepted' ? ok(acceptedPath(input, expected.as)) : err(RULES[expected.rule]);
+
+const expectedLabel = (input: Input, expected: Expected): string =>
+  expected.kind === 'accepted' ? `accepted as ${show(acceptedPath(input, expected.as))}` : `${RULES[expected.rule].code} (${expected.rule})`;
+
+const expand = (row: Row): readonly Case[] =>
+  row.inputs.flatMap((input) =>
+    row.purposes.map((purpose) => ({
+      title: `${purpose} ${labelOf(input)}${row.config === undefined ? '' : ` with ${show(row.config)}`} is ${expectedLabel(input, row.expected)}`,
+      input: valueOf(input),
+      purpose,
+      config: { ...DEFAULTS, ...row.config },
+      expected: expectedResult(input, row.expected),
+    })),
+  );
+
+const ROWS: readonly Row[] = [
+  { inputs: ['Notes/a.md'], purposes: ['read', 'write'], expected: accepted('Notes/a.md') },
+  { inputs: ['Notes/new.md', 'Notes/Deep/Er/new.md'], purposes: ['create'], expected: accepted() },
+  { inputs: ['board.canvas'], purposes: ['read'], expected: accepted() },
+  { inputs: ['board.canvas'], purposes: ['write'], expected: refused('notWritable') },
+  { inputs: ['Notes/a.txt', 'Notes/a', 'Notes/md', 'md'], purposes: ['read'], expected: refused('notReadable') },
+  { inputs: ['Notes/a.MD'], purposes: ['read'], expected: accepted() },
+  { inputs: ['Notes'], purposes: ['folder'], expected: accepted() },
+  {
+    inputs: [labelled('the number 42', 42), '', labelled("a 1,025-character path 'a/'.repeat(512) + 'b'", 'a/'.repeat(512) + 'b')],
+    purposes: ['read'],
+    expected: refused('shape'),
+  },
+  { inputs: [labelled("a 1,024-character path 'a/'.repeat(510) + 'b.md'", 'a/'.repeat(510) + 'b.md')], purposes: ['read'], expected: accepted() },
+  { inputs: ['/Notes/a.md', '~/a.md'], purposes: ['read'], expected: refused('relative') },
+  { inputs: ['Notes//a.md', 'Notes/a.md/', 'Notes/./a.md', 'Notes/../a.md', '..'], purposes: ['read'], expected: refused('segment') },
+  { inputs: ['Notes\\a.md'], purposes: ['read'], expected: refused('character') },
+  {
+    inputs: [
+      labelled('a path containing U+0000', 'Notes/a\u0000.md'),
+      labelled('a path containing U+001F', 'Notes/a\u001f.md'),
+      labelled('a path containing U+007F', 'Notes/a\u007f.md'),
+      labelled('a path containing U+0085', 'Notes/a\u0085.md'),
+      labelled('a path containing U+009F', 'Notes/a\u009f.md'),
+    ],
+    purposes: ['read'],
+    expected: refused('character'),
+  },
+  { inputs: [labelled("a path containing a lone surrogate 'Notes/a\\ud800.md'", 'Notes/a\ud800.md')], purposes: ['read'], expected: refused('character') },
+  { inputs: [labelled("a 256-byte segment 'a'.repeat(253) + '.md'", 'a'.repeat(253) + '.md')], purposes: ['read'], expected: refused('segmentBytes') },
+  { inputs: [labelled("a 255-byte segment 'a'.repeat(252) + '.md'", 'a'.repeat(252) + '.md')], purposes: ['read'], expected: accepted() },
+  {
+    inputs: [labelled('U+0958 84 times followed by .md (255 bytes as sent, 507 after normalising)', '\u0958'.repeat(84) + '.md')],
+    purposes: ['read'],
+    expected: refused('segmentBytes'),
+  },
+  { inputs: ['.obsidian/app.json', '.OBSIDIAN/app.json', '.git/config.md', 'Notes/.hidden.md', '.env.md'], purposes: ['read'], expected: refused('hidden') },
+  { inputs: ['Config/app.md'], purposes: ['read'], config: { configDir: 'config' }, expected: refused('configDir') },
+  { inputs: ['Notes/c/app.md'], purposes: ['read'], config: { configDir: 'config' }, expected: refused('configDir') },
+  { inputs: ['Notes/c/app.md'], purposes: ['read'], expected: accepted() },
+  { inputs: ['Notes/a.md ', 'Notes./a.md', 'Notes /a.md'], purposes: ['read'], expected: refused('trailing') },
+  {
+    inputs: ['AGENTS.md', 'agents.md', 'Notes/CLAUDE.md', 'Notes/claude.MD', 'Deep/GEMINI.md'],
+    purposes: ['write', 'create'],
+    expected: refused('protected'),
+  },
+  { inputs: ['AGENTS.md', 'Notes/CLAUDE.md'], purposes: ['read'], expected: accepted() },
+  { inputs: ['Notes/Priv\u00e9.md'], purposes: ['write'], config: { protectedNames: ['Prive\u0301.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/p.md'], purposes: ['write'], config: { protectedNames: ['Priv\u00e9.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/p.md'], purposes: ['write'], expected: accepted() },
+  { inputs: ['Notes/Sub/b.md'], purposes: ['write'], config: { protectedNames: ['Sub/b.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/Sub/b.md'], purposes: ['write'], config: { protectedNames: ['sub/B.MD/'] }, expected: refused('protected') },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedNames: ['Sub/a.md'] }, expected: accepted() },
+  { inputs: ['Notes/XSub/b.md'], purposes: ['create'], config: { protectedNames: ['Sub/b.md'] }, expected: accepted() },
+  { inputs: ['Notes/xAGENTS.md'], purposes: ['create'], expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedNames: ['/a.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedNames: ['A.MD/'] }, expected: refused('protected') },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedNames: ['Vault/Notes/a.md'] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedNames: [''] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedNames: ['/'] }, expected: accepted() },
+  { inputs: ['Notes/c/app.md'], purposes: ['write'], config: { protectedNames: ['config/app.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/c/app.md'], purposes: ['write'], config: { protectedNames: ['Other/app.md'] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedPaths: ['notes'] }, expected: refused('protected') },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedPaths: ['Notes/'] }, expected: refused('protected') },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedPaths: ['/Notes'] }, expected: refused('protected') },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedPaths: ['NOTES//'] }, expected: refused('protected') },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedPaths: ['Not'] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedPaths: [''] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedPaths: ['/'] }, expected: accepted() },
+  { inputs: ['Notes/a.md'], purposes: ['write'], config: { protectedPaths: ['Notes/a.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/a.md'], purposes: ['read'], config: { protectedPaths: ['Notes/a.md'] }, expected: accepted() },
+  {
+    inputs: ['Notes/a*.md', 'Notes/a?.md', 'Notes/a:b.md', 'Notes/a#b.md', 'Notes/a[b].md', 'Notes/a^b.md', 'Notes/a|b.md', 'Notes/a"b.md', 'Notes/a<b>.md'],
+    purposes: ['create'],
+    expected: refused('createCharacter'),
+  },
+  { inputs: ['Notes/a#b.md'], purposes: ['read'], expected: accepted() },
+  { inputs: ['Notes/cfg/x.md'], purposes: ['read'], expected: refused('hidden') },
+  { inputs: ['Notes/cfg'], purposes: ['folder'], expected: refused('hidden') },
+  { inputs: ['Notes/alias.md'], purposes: ['write'], expected: refused('protected') },
+  { inputs: ['Notes/alias.md'], purposes: ['read'], expected: accepted('Notes/alias.md') },
+  { inputs: ['Notes/note.md'], purposes: ['read'], expected: refused('notReadable') },
+  { inputs: ['Notes/root.md'], purposes: ['read'], expected: refused('noFileName') },
+  { inputs: ['Notes/old/x.md'], purposes: ['read'], expected: refused('outside') },
+  { inputs: ['Notes/gone.md'], purposes: ['read', 'write', 'create'], expected: refused('unresolved') },
+  { inputs: ['Notes/gonedir/new.md'], purposes: ['create'], expected: refused('unresolved') },
+  { inputs: ['Notes/loop/x.md'], purposes: ['read'], expected: refused('unresolved') },
+  { inputs: ['Linked/c.md'], purposes: ['read'], expected: refused('outside') },
+  { inputs: ['Linked/c.md', 'Linked/inner/d.md'], purposes: ['read', 'folder'], config: { readableLinkedFolders: ['Linked'] }, expected: accepted() },
+  { inputs: ['Linked'], purposes: ['folder'], config: { readableLinkedFolders: ['Linked'] }, expected: accepted() },
+  { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked/'] }, expected: accepted() },
+  { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['linked'] }, expected: refused('outside') },
+  { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['LINKED'] }, expected: refused('outside') },
+  { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: [''] }, expected: refused('outside') },
+  { inputs: ['Linked/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['/'] }, expected: refused('outside') },
+  {
+    inputs: ['Linked/c.md', 'Linked/new.md'],
+    purposes: ['write', 'create'],
+    config: { readableLinkedFolders: ['Linked'] },
+    expected: refused('outsideChange'),
+  },
+  { inputs: ['Linked/escape/e.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked'] }, expected: refused('notUnderLinkedFolder') },
+  { inputs: ['Linked/sneak/f.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked'] }, expected: refused('notUnderLinkedFolder') },
+  { inputs: ['Linked/peek.md'], purposes: ['read', 'folder'], config: { readableLinkedFolders: ['Linked'] }, expected: refused('hidden') },
+  { inputs: ['Linked/dead.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked'] }, expected: refused('unresolved') },
+  { inputs: ['Notes/e\u0301.md'], purposes: ['read'], expected: accepted('Notes/\u00e9.md') },
+  { inputs: ['AGENT\u017f.md', 'Notes/agent\u017f.MD'], purposes: ['write', 'create'], expected: refused('protected') },
+  { inputs: ['AGENT\u017f.md'], purposes: ['read'], expected: accepted() },
+  { inputs: ['STRASSE/a.md'], purposes: ['write'], config: { protectedPaths: ['Stra\u00dfe'] }, expected: refused('protected') },
+  { inputs: ['\u1e9e/a.md'], purposes: ['write'], config: { protectedPaths: ['ss'] }, expected: refused('protected') },
+  { inputs: ['AGE\u200cNTS.md', '\ufeffAGENTS.md', 'Notes/CLAU\u200cDE.md'], purposes: ['write', 'create'], expected: refused('protected') },
+  { inputs: ['AGENTS\u00ad.md', 'AGE\ufe0fNTS.md'], purposes: ['create'], expected: refused('protected') },
+  { inputs: ['Notes/\u200d.hidden.md'], purposes: ['read'], expected: refused('hidden') },
+  { inputs: ['Notes/Sub.\u200c'], purposes: ['folder'], expected: refused('trailing') },
+  { inputs: ['con\u200cfig/app.md'], purposes: ['read'], config: { configDir: 'config' }, expected: refused('configDir') },
+  { inputs: ['Pri\u200cvate/a.md'], purposes: ['write'], config: { protectedPaths: ['Private'] }, expected: refused('protected') },
+  { inputs: ['Private/a.md'], purposes: ['write'], config: { protectedPaths: ['Pri\u200cvate'] }, expected: refused('protected') },
+  { inputs: ['Notes/\u200c/a.md', '\u3164/a.md'], purposes: ['read'], expected: refused('invisibleOnly') },
+  { inputs: ['Notes/a\u200d.md'], purposes: ['read', 'write'], expected: accepted('Notes/a\u200d.md') },
+  { inputs: ['Notes/a.m\u200cd', 'Notes/a.md\u200d'], purposes: ['read'], expected: refused('notReadable') },
+  { inputs: ['Notes/a.m\u200cd', 'Notes/a.md\u200d'], purposes: ['create'], expected: refused('notWritable') },
+  { inputs: ['\u10a0.md', '\u2d00.md', '\u1c90.md'], purposes: ['write'], config: { protectedNames: ['\u10d0.md'] }, expected: refused('protected') },
+  { inputs: ['\u10d0.md'], purposes: ['write'], config: { protectedNames: ['\u10d1.md'] }, expected: accepted() },
+  { inputs: ['Linked\u200c/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked'] }, expected: refused('outside') },
+  { inputs: ['Linked\u200c/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked\u200c'] }, expected: accepted() },
+  { inputs: ['LINKED/e.md'], purposes: ['read'], config: { readableLinkedFolders: ['Linked'] }, expected: refused('outside') },
+  { inputs: ['LINKED/e.md'], purposes: ['read'], config: { readableLinkedFolders: ['LINKED'] }, expected: accepted() },
+  { inputs: ['Caf\u00e9/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Cafe\u0301'] }, expected: accepted() },
+  { inputs: ['Cafe\u0301/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Caf\u00e9'] }, expected: accepted('Caf\u00e9/c.md') },
+  { inputs: ['Notes/a.canva\u017f', 'Notes/a.ba\u017fe'], purposes: ['read'], expected: refused('notReadable') },
+  { inputs: ['Private/a.md'], purposes: ['write'], config: { protectedPaths: ['Private/\u200b'] }, expected: refused('protected') },
+];
+
+const CASES = ROWS.flatMap(expand);
+
+const recordingPort = (port: RealPathPort): { readonly port: RealPathPort; readonly asked: string[] } => {
+  const asked: string[] = [];
+  const locate = (absolutePath: string): RealLocation => {
+    asked.push(absolutePath);
+    return port.locate(absolutePath);
+  };
+  return { port: { vaultRoot: port.vaultRoot, locate }, asked };
+};
+
+describe('createFakeRealPath', () => {
+  it.each([
+    { name: 'a file', path: '/vault/Notes/a.md', expected: { kind: 'real', path: '/vault/Notes/a.md' } },
+    { name: 'a folder', path: '/vault/Notes/Sub', expected: { kind: 'real', path: '/vault/Notes/Sub' } },
+    { name: 'the root', path: '/vault', expected: { kind: 'real', path: '/vault' } },
+    { name: 'a file through a link to outside', path: '/vault/Linked/c.md', expected: { kind: 'real', path: '/outside/linked/c.md' } },
+    { name: 'a link to the root', path: '/vault/Notes/root.md', expected: { kind: 'real', path: '/vault' } },
+    { name: 'a missing file', path: '/vault/Notes/new.md', expected: { kind: 'absent' } },
+    { name: 'a missing file under a dangling link', path: '/vault/Notes/gonedir/new.md', expected: { kind: 'absent' } },
+    { name: 'a link whose target file is missing', path: '/vault/Notes/gone.md', expected: { kind: 'unresolved' } },
+    { name: 'a link whose target folder is missing', path: '/vault/Notes/gonedir', expected: { kind: 'unresolved' } },
+    { name: 'a link outside whose target is missing', path: '/vault/Linked/dead.md', expected: { kind: 'unresolved' } },
+    { name: 'a loop of links', path: '/vault/Notes/loop', expected: { kind: 'unresolved' } },
+    { name: 'a path through a loop of links', path: '/vault/Notes/loop/x.md', expected: { kind: 'unresolved' } },
+  ])('locates $name as $expected.kind', ({ path, expected }) => {
+    expect(fs.locate(path)).toStrictEqual(expected);
+  });
+
+  it('gives the root as the vault root', () => {
+    expect(fs.vaultRoot).toBe('/vault');
+  });
+});
+
+describe('path policy constants', () => {
+  it('lists the read and write extensions and the default protected names', () => {
+    expect(READ_EXTENSIONS).toStrictEqual(['md', 'canvas', 'base']);
+    expect(WRITE_EXTENSIONS).toStrictEqual(['md']);
+    expect(DEFAULT_PROTECTED_NAMES).toStrictEqual(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']);
+  });
+});
+
+describe('checkPath', () => {
+  for (const { title, input, purpose, config, expected } of CASES) {
+    it(title, () => {
+      expect(checkPath(input, purpose, config, fs)).toStrictEqual(expected);
+    });
+  }
+
+  it('measures the U+0958 path as 255 bytes as sent and 507 after normalising', () => {
+    const path = '\u0958'.repeat(84) + '.md';
+    expect(Buffer.byteLength(path, 'utf8')).toBe(LIMITS.maxSegmentBytes);
+    expect(Buffer.byteLength(path.normalize('NFC'), 'utf8')).toBe(507);
+  });
+
+  it('refuses a path that grows past the length limit only when normalised', () => {
+    const path = Array.from({ length: 13 }, () => '\u0958'.repeat(40)).join('/');
+    expect(path.length).toBeLessThanOrEqual(LIMITS.maxPathLength);
+    expect(path.normalize('NFC').length).toBeGreaterThan(LIMITS.maxPathLength);
+    expect(Math.max(...path.normalize('NFC').split('/').map((segment) => Buffer.byteLength(segment, 'utf8')))).toBeLessThanOrEqual(
+      LIMITS.maxSegmentBytes,
+    );
+    expect(checkPath(path, 'folder', DEFAULTS, fs)).toStrictEqual(err(RULES.shape));
+  });
+
+  it('never puts an absolute path in a refusal message', () => {
+    const messages = CASES.map(({ input, purpose, config }) => checkPath(input, purpose, config, fs)).flatMap((result) =>
+      result.ok ? [] : [result.error.message],
+    );
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages.filter((message) => message.includes('/vault') || message.includes('/outside'))).toStrictEqual([]);
+  });
+
+  it('never repeats the request in a refusal message', () => {
+    const result = checkPath('Notes/zzz-marker.txt', 'read', DEFAULTS, fs);
+    expect(result).toStrictEqual(err(RULES.notReadable));
+    expect(JSON.stringify(result)).not.toContain('zzz-marker');
+  });
+
+  it('asks about the whole target, then each shorter leading part, and never about the root', () => {
+    const recording = recordingPort(fs);
+    expect(checkPath('Deep/Er/new.md', 'create', DEFAULTS, recording.port)).toStrictEqual(ok('Deep/Er/new.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Deep/Er/new.md', '/vault/Deep/Er', '/vault/Deep']);
+  });
+
+  it('stops asking at the first leading part that is not absent', () => {
+    const recording = recordingPort(fs);
+    expect(checkPath('Notes/Deep/new.md', 'create', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/Deep/new.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Notes/Deep/new.md', '/vault/Notes/Deep', '/vault/Notes']);
+  });
+
+  it('asks about the linked folder in the spelling of the request, not of the entry', () => {
+    const recording = recordingPort(fs);
+    const config = { ...DEFAULTS, readableLinkedFolders: ['/Cafe\u0301/'] };
+    expect(checkPath('Caf\u00e9/c.md', 'read', config, recording.port)).toStrictEqual(ok('Caf\u00e9/c.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Caf\u00e9/c.md', '/vault/Caf\u00e9']);
+  });
+
+  it('asks about the path as sent, with nothing removed', () => {
+    const recording = recordingPort(fs);
+    expect(checkPath('Notes/a\u200d.md', 'write', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/a\u200d.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Notes/a\u200d.md', '/vault/Notes']);
+  });
+
+  it('does not ask about the real location when the requested path breaks a rule', () => {
+    const recording = recordingPort(fs);
+    expect(checkPath('.obsidian/app.md', 'read', DEFAULTS, recording.port)).toStrictEqual(err(RULES.hidden));
+    expect(recording.asked).toStrictEqual([]);
+  });
+
+  it('refuses a linked folder whose entry is absent', () => {
+    const config = { ...DEFAULTS, readableLinkedFolders: ['Linked/newdir'] };
+    expect(checkPath('Linked/newdir/x.md', 'read', config, fs)).toStrictEqual(err(RULES.linkedFolderMissing));
+  });
+
+  it('refuses a linked folder whose entry is unresolved', () => {
+    const port: RealPathPort = {
+      vaultRoot: fs.vaultRoot,
+      locate: (absolutePath) => (absolutePath === '/vault/Linked' ? { kind: 'unresolved' } : fs.locate(absolutePath)),
+    };
+    const config = { ...DEFAULTS, readableLinkedFolders: ['Linked'] };
+    expect(checkPath('Linked/c.md', 'read', config, port)).toStrictEqual(err(RULES.linkedFolderMissing));
+  });
+
+  it('treats nothing as lying under an empty root', () => {
+    const port: RealPathPort = { vaultRoot: '', locate: fs.locate };
+    expect(checkPath('Notes/a.md', 'read', DEFAULTS, port)).toStrictEqual(err(RULES.outside));
+  });
+
+  it('accepts through any one linked-folder entry that passes', () => {
+    const config = { ...DEFAULTS, readableLinkedFolders: ['Linked', 'Linked/escape'] };
+    expect(checkPath('Linked/escape/e.md', 'read', config, fs)).toStrictEqual(ok('Linked/escape/e.md'));
+  });
+
+  it('applies the configuration folder rule to the real location relative to a linked folder', () => {
+    const config = { ...DEFAULTS, configDir: 'inner', readableLinkedFolders: ['Linked'] };
+    expect(checkPath('Linked/inner/d.md', 'read', config, fs)).toStrictEqual(err(RULES.configDir));
+  });
+});
+
+describe('normalizeVaultPath', () => {
+  it('returns the NFC form', () => {
+    expect(normalizeVaultPath('Notes/e\u0301.md')).toStrictEqual(ok('Notes/\u00e9.md'));
+  });
+
+  it('accepts a path that breaks only the rules of the policy', () => {
+    expect(normalizeVaultPath('.obsidian/app.json')).toStrictEqual(ok('.obsidian/app.json'));
+  });
+
+  it.each([
+    { name: 'the number 42', input: 42, rule: 'shape' },
+    { name: 'a path starting with /', input: '/Notes/a.md', rule: 'relative' },
+    { name: 'a path with a .. segment', input: 'Notes/../a.md', rule: 'segment' },
+    { name: 'a path holding a backslash', input: 'Notes\\a.md', rule: 'character' },
+    { name: 'a segment past 255 bytes after NFC', input: '\u0958'.repeat(84) + '.md', rule: 'segmentBytes' },
+  ] as const)('refuses $name', ({ input, rule }) => {
+    expect(normalizeVaultPath(input)).toStrictEqual(err(RULES[rule]));
+  });
+});
