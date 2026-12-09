@@ -47,14 +47,22 @@ describe('createTokenBucket', () => {
     expect(takeTimes(bucket.take, 4)).toEqual([true, true, true, false]);
   });
 
-  it('gives nothing back when the clock goes backwards, and loses nothing when it returns', () => {
-    const { clock, advance } = manualClock(1_000_000);
-    const bucket = createTokenBucket(1, 10, clock);
-    expect(bucket.take()).toBe(true);
-    advance(-5_000);
+  it('lets a full bucket give 30 takes after the clock is set back an hour, and one more 100 ms later', () => {
+    const { clock, advance } = manualClock(1_000_000_000);
+    const bucket = createTokenBucket(30, 10, clock);
+    advance(-3_600_000);
+    expect(takeTimes(bucket.take, 31)).toEqual([...Array.from({ length: 30 }, () => true), false]);
+    advance(100);
+    expect(takeTimes(bucket.take, 2)).toEqual([true, false]);
+  });
+
+  it('adds nothing for the step back itself: an empty bucket stays empty, and refills from the new time', () => {
+    const { clock, advance } = manualClock(1_000_000_000);
+    const bucket = createTokenBucket(30, 10, clock);
+    takeTimes(bucket.take, 30);
+    advance(-3_600_000);
     expect(bucket.take()).toBe(false);
-    advance(5_100);
-    expect(bucket.take()).toBe(true);
-    expect(bucket.take()).toBe(false);
+    advance(100);
+    expect(takeTimes(bucket.take, 2)).toEqual([true, false]);
   });
 });

@@ -9,8 +9,7 @@ export const createTokenBucket = (capacity: number, refillPerSecond: number, clo
 
   const refill = (): void => {
     const now = clock.now();
-    if (now <= last) return;
-    milliTokens = Math.min(full, milliTokens + (now - last) * refillPerSecond);
+    if (now > last) milliTokens = Math.min(full, milliTokens + (now - last) * refillPerSecond);
     last = now;
   };
 
