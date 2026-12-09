@@ -1,6 +1,7 @@
 import { PassThrough, Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { runLauncher } from '../../src/launcher/main';
+import { LIMITS } from '../../src/shared/protocol';
 
 const callMessage = (id: number, text: string): string =>
   JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'vault_info', arguments: { text } } });
@@ -8,7 +9,11 @@ const callMessage = (id: number, text: string): string =>
 const collect = (): { readonly output: Writable; readonly text: () => string } => {
   const chunks: Buffer[] = [];
   const output = new Writable({
-    write: (chunk: Buffer, _encoding, done) => {
+    write: (chunk: unknown, _encoding, done) => {
+      if (!Buffer.isBuffer(chunk)) {
+        done(new Error('unexpected chunk'));
+        return;
+      }
       chunks.push(chunk);
       done();
     },
@@ -53,6 +58,15 @@ describe('runLauncher', () => {
       { jsonrpc: '2.0', id: 1, result: {} },
       { jsonrpc: '2.0', id: 2, result: {} },
     ]);
+  });
+
+  it('refuses a line over the frame limit and answers the next request', async () => {
+    const request = JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' });
+    const padding = Buffer.alloc(LIMITS.maxFrameBytes + 1 - request.length, 0x20);
+    const text = await runWith([request, padding, '\n', `${request}\n`]);
+    const [first, second] = outputLines(text).map((line): unknown => JSON.parse(line));
+    expect(first).toEqual({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' } });
+    expect(second).toEqual({ jsonrpc: '2.0', id: 3, result: {} });
   });
 
   it('resolves when the input ends with nothing written', async () => {

@@ -61,6 +61,26 @@ describe('createLineSplitter', () => {
     expect(splitter.push(bytes('0\nok\n'))).toEqual([line('ok')]);
   });
 
+  it('trips on bytes accumulated across chunks before any line feed', () => {
+    const splitter = createLineSplitter(5);
+    expect(splitter.push(bytes('123'))).toEqual([]);
+    expect(splitter.push(bytes('45'))).toEqual([]);
+    expect(splitter.push(bytes('6'))).toEqual([unreadable]);
+    expect(splitter.push(bytes('7\nok\n'))).toEqual([line('ok')]);
+  });
+
+  it('accepts a line of exactly the limit when its line feed arrives later', () => {
+    const splitter = createLineSplitter(5);
+    expect(splitter.push(bytes('12345'))).toEqual([]);
+    expect(splitter.push(bytes('\n'))).toEqual([line('12345')]);
+  });
+
+  it('counts a carriage return toward the limit', () => {
+    const splitter = createLineSplitter(5);
+    expect(splitter.push(bytes('1234\r\n'))).toEqual([line('1234')]);
+    expect(splitter.push(bytes('12345\r\n'))).toEqual([unreadable]);
+  });
+
   it('reports a line that is not valid UTF-8 as unreadable', () => {
     const splitter = createLineSplitter(100);
     const invalid = Buffer.concat([Buffer.from([0xff, 0xfe]), bytes('\nfine\n')]);

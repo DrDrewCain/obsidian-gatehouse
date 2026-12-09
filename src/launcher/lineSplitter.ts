@@ -9,9 +9,7 @@ const CARRIAGE_RETURN = 0x0d;
 
 const UNREADABLE: LineEvent = { kind: 'unreadable' };
 
-const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
-const decodeLine = (raw: Buffer): readonly LineEvent[] => {
+const decodeLine = (decoder: TextDecoder, raw: Buffer): readonly LineEvent[] => {
   const trimmed = raw.at(-1) === CARRIAGE_RETURN ? raw.subarray(0, -1) : raw;
   if (trimmed.length === 0) return [];
   try {
@@ -22,6 +20,7 @@ const decodeLine = (raw: Buffer): readonly LineEvent[] => {
 };
 
 export const createLineSplitter = (maxLineBytes: number): LineSplitter => {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let pending: Buffer[] = [];
   let pendingBytes = 0;
   let discarding = false;
@@ -51,7 +50,7 @@ export const createLineSplitter = (maxLineBytes: number): LineSplitter => {
     const raw = Buffer.concat([...pending, segment]);
     reset();
     if (raw.length > maxLineBytes) return [UNREADABLE];
-    return decodeLine(raw);
+    return decodeLine(decoder, raw);
   };
 
   const push = (chunk: Buffer): readonly LineEvent[] => {

@@ -184,6 +184,14 @@ describe('createMcpServer', () => {
     expect(parsed.hasId).toBe(false);
   });
 
+  it('refuses an id that is not a finite number', async () => {
+    const parsed = parseReply(
+      await makeServer().handleLine('{"jsonrpc":"2.0","id":1e999,"method":"ping"}'),
+    );
+    expect(parsed.errorCode).toBe(-32600);
+    expect(parsed.hasId).toBe(false);
+  });
+
   it('answers a missing jsonrpc marker with no id member when the id is unusable', async () => {
     const parsed = parseReply(await makeServer().handleLine(JSON.stringify({ id: null, method: 'ping' })));
     expect(parsed.errorCode).toBe(-32600);
