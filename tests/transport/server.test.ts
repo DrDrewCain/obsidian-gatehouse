@@ -31,6 +31,7 @@ const RATE_MESSAGE = 'Too many requests. Wait a moment and try again.';
 const QUEUE_MESSAGE = 'Too many requests are waiting on this connection.';
 const CONNECTIONS_MESSAGE = 'Too many connections are open.';
 const TOO_LARGE_MESSAGE = 'The reply is too large to send. Ask for less.';
+const STARTS_ONCE_MESSAGE = 'A bridge server starts once. Create a new one to start again.';
 
 type Call = { readonly client: string; readonly method: string; readonly params: unknown };
 type Answer = (call: Call, index: number) => Promise<Handled>;
@@ -299,6 +300,32 @@ const listenPlain = (path: string): Promise<Server> =>
 
 const closePlain = (plain: Server): Promise<void> => new Promise((resolve) => plain.close(() => resolve()));
 
+const staleSocketAt = async (socketPath: string): Promise<void> => {
+  const elsewhere = shortPath('o.sock');
+  const plain = await listenPlain(elsewhere);
+  renameSync(elsewhere, socketPath);
+  await closePlain(plain);
+  expect(lstatSync(socketPath).isSocket()).toBe(true);
+};
+
+const microtasks = async (count: number): Promise<void> => {
+  for (let turn = 0; turn < count; turn += 1) await Promise.resolve();
+};
+
+const nothingListens = (path: string): Promise<boolean> =>
+  within(
+    new Promise<boolean>((resolve) => {
+      const probe = createConnection({ path });
+      probe.on('error', () => resolve(true));
+      probe.on('connect', () => {
+        probe.destroy();
+        resolve(false);
+      });
+    }),
+    WAIT_MS,
+    'outcome of a connection',
+  );
+
 describe('server limits', () => {
   it('builds the default limits from LIMITS', () => {
     expect(DEFAULT_SERVER_LIMITS).toEqual({
@@ -403,6 +430,69 @@ describe('start and stop', () => {
     expect(Buffer.byteLength(socketPath)).toBe(100);
     await startBridge({ socketPath });
     await greet(connect(socketPath));
+  });
+});
+
+describe('starting and stopping', () => {
+  const startThenStop = async (socketPath: string, turns: number): Promise<Result<true, string>> => {
+    const { server } = createBridge({ socketPath });
+    const started = server.start();
+    await microtasks(turns);
+    const stopped = server.stop();
+    const result = await within(started, 1000, `start with stop ${turns} microtask turns after it`);
+    await within(stopped, 1000, 'stop');
+    return result;
+  };
+
+  it('start and stop in the same turn, or stop 1 to 20 microtask turns later: start resolves with an error, nothing listens and no socket file is left', async () => {
+    for (const turns of [0, 1, 2, 3, 5, 8, 20]) {
+      const socketPath = shortPath(`t${turns}.sock`);
+      expect((await startThenStop(socketPath, turns)).ok).toBe(false);
+      expect(await nothingListens(socketPath)).toBe(true);
+      expect(existsSync(socketPath)).toBe(false);
+    }
+  });
+
+  it('with a stale socket file, stop while start waits for its probe: start resolves with an error and nothing listens', async () => {
+    for (const turns of [0, 1, 5, 20]) {
+      const socketPath = shortPath(`p${turns}.sock`);
+      await staleSocketAt(socketPath);
+      expect((await startThenStop(socketPath, turns)).ok).toBe(false);
+      expect(await nothingListens(socketPath)).toBe(true);
+    }
+  });
+
+  it('a second start after one that succeeded, and a start after stop, resolve with the starts-once sentence and touch nothing; a new server then starts', async () => {
+    const { server, socketPath } = await startBridge();
+    const inode = lstatSync(socketPath).ino;
+    expect(await server.start()).toEqual(err(STARTS_ONCE_MESSAGE));
+    expect(lstatSync(socketPath).ino).toBe(inode);
+    await greet(connect(socketPath));
+    await server.stop();
+    expect(await server.start()).toEqual(err(STARTS_ONCE_MESSAGE));
+    expect(existsSync(socketPath)).toBe(false);
+    await startBridge({ socketPath });
+    await greet(connect(socketPath), 'Again');
+  });
+
+  it('a second start after one refused because another server listened resolves with the starts-once sentence, also once that server has stopped', async () => {
+    const socketPath = shortPath('s.sock');
+    const plain = await listenPlain(socketPath);
+    const { server } = createBridge({ socketPath });
+    expect((await server.start()).ok).toBe(false);
+    expect(await server.start()).toEqual(err(STARTS_ONCE_MESSAGE));
+    await closePlain(plain);
+    expect(await server.start()).toEqual(err(STARTS_ONCE_MESSAGE));
+    expect(existsSync(socketPath)).toBe(false);
+    await startBridge({ socketPath });
+    await greet(connect(socketPath));
+  });
+
+  it('a start after stop resolves with the starts-once sentence also when no start came before', async () => {
+    const { server, socketPath } = createBridge();
+    await server.stop();
+    expect(await server.start()).toEqual(err(STARTS_ONCE_MESSAGE));
+    expect(existsSync(socketPath)).toBe(false);
   });
 });
 

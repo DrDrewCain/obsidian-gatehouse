@@ -52,6 +52,8 @@ const RATE_MESSAGE = 'Too many requests. Wait a moment and try again.';
 const QUEUE_MESSAGE = 'Too many requests are waiting on this connection.';
 const CONNECTIONS_MESSAGE = 'Too many connections are open.';
 const TOO_LARGE_MESSAGE = 'The reply is too large to send. Ask for less.';
+const STARTS_ONCE_MESSAGE = 'A bridge server starts once. Create a new one to start again.';
+const STOPPED_MESSAGE = 'The bridge was stopped while it was starting.';
 
 type Incoming = { readonly kind: 'line'; readonly text: string } | { readonly kind: 'unreadable' } | { readonly kind: 'overflow' };
 type EntryBase = { readonly client: string; readonly method: string; readonly path?: string; readonly changeId?: string };
@@ -392,7 +394,13 @@ const listen = (server: Server, socketPath: string): Promise<Result<true, string
     };
     server.once('error', onError);
     server.once('listening', onListening);
-    server.listen(socketPath);
+    try {
+      server.listen(socketPath);
+    } catch (error) {
+      server.off('listening', onListening);
+      server.off('error', onError);
+      resolve(err(`The socket cannot be opened: ${error instanceof Error ? error.message : String(error)}`));
+    }
   });
 
 const closeServer = (server: Server): Promise<void> => new Promise((resolve) => server.close(() => resolve()));
@@ -420,6 +428,8 @@ export const createBridgeServer = (options: BridgeServerOptions): BridgeServer =
   const names = new Map<Socket, string>();
   const closings = new Map<Socket, Promise<void>>();
   let begun = false;
+  let stopped = false;
+  let starting: Promise<unknown> = Promise.resolve();
 
   const clients = (): readonly string[] => [...names.values()];
 
@@ -481,19 +491,31 @@ export const createBridgeServer = (options: BridgeServerOptions): BridgeServer =
   server.on('error', ignore);
   server.on('connection', accept);
 
-  const start = async (): Promise<Result<true, string>> => {
-    if (begun) return err('The bridge has already been started.');
-    begun = true;
+  const open = async (): Promise<Result<true, string>> => {
     const length = checkSocketPath(options.socketPath);
     if (!length.ok) return length;
     const cleared = await clearStaleSocket(options.socketPath, limits.staleSocketProbeMs);
     if (!cleared.ok) return cleared;
+    if (stopped) return err(STOPPED_MESSAGE);
     const listening = await listen(server, options.socketPath);
     if (!listening.ok) return listening;
-    return restrictSocket(server, options.socketPath);
+    if (!stopped) return restrictSocket(server, options.socketPath);
+    await closeServer(server);
+    return err(STOPPED_MESSAGE);
+  };
+
+  const start = (): Promise<Result<true, string>> => {
+    if (begun) return Promise.resolve(err(STARTS_ONCE_MESSAGE));
+    begun = true;
+    const started = open().catch(() => err(`The socket cannot be opened on ${options.socketPath}.`));
+    starting = started;
+    return started;
   };
 
   const stop = async (): Promise<void> => {
+    begun = true;
+    stopped = true;
+    await starting;
     const serverClosed = closeServer(server);
     for (const connection of places.values()) connection.drop();
     for (const socket of closings.keys()) socket.destroy();
