@@ -50,6 +50,39 @@ const fs = createFakeRealPath({
   },
 });
 
+const aliases = createFakeRealPath({
+  root: '/vault',
+  files: [
+    '/vault/Notes/guide.md',
+    '/vault/Notes/guide2.md',
+    '/vault/Notes/end.md',
+    '/vault/Notes/plain.md',
+    '/vault/Notes/plain2.md',
+    '/vault/Notes/Real/a.md',
+    '/vault/Notes/Real/sub/b.md',
+    '/vault/Notes/Archive/a.md',
+    '/vault/Notes/C#/x.md',
+    '/vault/Daily/d1.md',
+    '/vault/Daily/d2.md',
+    '/vault/Locked/keep.md',
+  ],
+  links: {
+    '/vault/AGENTS.md': '/vault/Notes/guide.md',
+    '/vault/Team/CLAUDE.md': '/vault/Notes/guide2.md',
+    '/vault/GEMINI.md': '/vault/Notes/hop.md',
+    '/vault/Notes/hop.md': '/vault/Notes/end.md',
+    '/vault/Old/CLAUDE.md': '/vault/Notes/missing.md',
+    '/vault/Private': '/vault/Notes/Real',
+    '/vault/Agents': '/vault/Notes/Real',
+    '/vault/Shortcut': '/vault/Notes/Real',
+    '/vault/Journal/today.md': '/vault/Daily/d1.md',
+    '/vault/Locked/view.md': '/vault/Notes/plain2.md',
+  },
+});
+
+type Setup = 'fixture' | 'aliases';
+const SETUPS: Readonly<Record<Setup, RealPathPort>> = { fixture: fs, aliases };
+
 const DEFAULTS: PathPolicyConfig = {
   configDir: '.obsidian',
   protectedNames: DEFAULT_PROTECTED_NAMES,
@@ -77,6 +110,7 @@ const RULES = {
   linkedFolderMissing: { code: 'FORBIDDEN_PATH', message: 'The linked folder cannot be found.' },
   notUnderLinkedFolder: { code: 'FORBIDDEN_PATH', message: 'The path leads outside its linked folder.' },
   invisibleOnly: { code: 'FORBIDDEN_PATH', message: 'A segment of the path holds only invisible characters.' },
+  newFolderCharacter: { code: 'FORBIDDEN_PATH', message: 'A folder that would be made holds a character that a new folder cannot have.' },
 } as const satisfies Record<string, BridgeError>;
 
 type Rule = keyof typeof RULES;
@@ -87,6 +121,7 @@ type Row = {
   readonly inputs: readonly Input[];
   readonly purposes: readonly PathPurpose[];
   readonly config?: Partial<PathPolicyConfig>;
+  readonly setup?: Setup;
   readonly expected: Expected;
 };
 type Case = {
@@ -94,6 +129,7 @@ type Case = {
   readonly input: unknown;
   readonly purpose: PathPurpose;
   readonly config: PathPolicyConfig;
+  readonly port: RealPathPort;
   readonly expected: Result<string, BridgeError>;
 };
 
@@ -123,13 +159,19 @@ const expectedLabel = (input: Input, expected: Expected): string =>
 const expand = (row: Row): readonly Case[] =>
   row.inputs.flatMap((input) =>
     row.purposes.map((purpose) => ({
-      title: `${purpose} ${labelOf(input)}${row.config === undefined ? '' : ` with ${show(row.config)}`} is ${expectedLabel(input, row.expected)}`,
+      title: `${purpose} ${labelOf(input)}${row.setup === undefined ? '' : ` on ${row.setup}`}${row.config === undefined ? '' : ` with ${show(row.config)}`} is ${expectedLabel(input, row.expected)}`,
       input: valueOf(input),
       purpose,
       config: { ...DEFAULTS, ...row.config },
+      port: SETUPS[row.setup ?? 'fixture'],
       expected: expectedResult(input, row.expected),
     })),
   );
+
+const NEW_NAME_CHARACTERS: readonly string[] = ['*', '"', '<', '>', ':', '|', '?', '#', '^', '[', ']'];
+const DIRECTION_AND_SEPARATORS: readonly string[] = [
+  0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x2028, 0x2029,
+].map((codePoint) => String.fromCodePoint(codePoint));
 
 const ROWS: readonly Row[] = [
   { inputs: ['Notes/a.md'], purposes: ['read', 'write'], expected: accepted('Notes/a.md') },
@@ -262,18 +304,101 @@ const ROWS: readonly Row[] = [
   { inputs: ['Cafe\u0301/c.md'], purposes: ['read'], config: { readableLinkedFolders: ['Caf\u00e9'] }, expected: accepted('Caf\u00e9/c.md') },
   { inputs: ['Notes/a.canva\u017f', 'Notes/a.ba\u017fe'], purposes: ['read'], expected: refused('notReadable') },
   { inputs: ['Private/a.md'], purposes: ['write'], config: { protectedPaths: ['Private/\u200b'] }, expected: refused('protected') },
+  { inputs: ['Notes/guide.md'], purposes: ['write', 'create'], setup: 'aliases', expected: refused('protected') },
+  { inputs: ['Notes/guide.md'], purposes: ['read'], setup: 'aliases', expected: accepted() },
+  { inputs: ['Notes'], purposes: ['folder'], setup: 'aliases', expected: accepted() },
+  { inputs: ['AGENTS.md'], purposes: ['write'], setup: 'aliases', expected: refused('protected') },
+  { inputs: ['Notes/plain.md'], purposes: ['write'], setup: 'aliases', expected: accepted() },
+  { inputs: ['Notes/guide.md'], purposes: ['write'], setup: 'aliases', config: { protectedNames: [] }, expected: accepted() },
+  { inputs: ['Notes/guide2.md'], purposes: ['write'], setup: 'aliases', expected: refused('protected') },
+  { inputs: ['Notes/end.md', 'Notes/hop.md'], purposes: ['write'], setup: 'aliases', expected: refused('protected') },
+  { inputs: ['Notes/missing.md'], purposes: ['create'], setup: 'aliases', expected: accepted() },
+  {
+    inputs: ['Notes/Real/a.md', 'Notes/Real/sub/b.md'],
+    purposes: ['write'],
+    setup: 'aliases',
+    config: { protectedPaths: ['Private'] },
+    expected: refused('protected'),
+  },
+  {
+    inputs: ['Notes/Real/new.md', 'Notes/Real/newdir/new.md'],
+    purposes: ['create'],
+    setup: 'aliases',
+    config: { protectedPaths: ['Private'] },
+    expected: refused('protected'),
+  },
+  { inputs: ['Notes/Real/a.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['private'] }, expected: refused('protected') },
+  { inputs: ['Notes/Real/a.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['PRIVATE/'] }, expected: refused('protected') },
+  { inputs: ['Notes/Real/a.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Pri\u200cvate'] }, expected: refused('protected') },
+  { inputs: ['Notes/plain.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Private'] }, expected: accepted() },
+  { inputs: ['Notes/Real/a.md'], purposes: ['read'], setup: 'aliases', config: { protectedPaths: ['Private'] }, expected: accepted() },
+  { inputs: ['Notes/Real'], purposes: ['folder'], setup: 'aliases', config: { protectedPaths: ['Private'] }, expected: accepted() },
+  { inputs: ['Notes/Real/a.md'], purposes: ['write'], setup: 'aliases', expected: accepted() },
+  { inputs: ['Daily/d1.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Journal/today.md'] }, expected: refused('protected') },
+  { inputs: ['Daily/d2.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Journal/today.md'] }, expected: accepted() },
+  { inputs: ['Daily/d1.md'], purposes: ['write'], setup: 'aliases', config: { protectedNames: ['today.md'] }, expected: refused('protected') },
+  { inputs: ['Notes/Archive/a.md'], purposes: ['write'], setup: 'aliases', config: { protectedNames: ['Archive'] }, expected: accepted() },
+  { inputs: ['Notes/Real/a.md'], purposes: ['write'], setup: 'aliases', config: { protectedNames: ['Agents'] }, expected: accepted() },
+  { inputs: ['Notes/Real/a.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Agents'] }, expected: refused('protected') },
+  {
+    inputs: ['Locked/view.md', 'Locked/keep.md'],
+    purposes: ['write'],
+    setup: 'aliases',
+    config: { protectedPaths: ['Locked'] },
+    expected: refused('protected'),
+  },
+  { inputs: ['Notes/plain2.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Locked'] }, expected: accepted() },
+  { inputs: ['Notes/Real/sub/b.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Shortcut/sub'] }, expected: accepted() },
+  { inputs: ['Shortcut/sub/b.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Shortcut/sub'] }, expected: refused('protected') },
+  { inputs: NEW_NAME_CHARACTERS.map((character) => `Notes/a${character}b/new.md`), purposes: ['create'], expected: refused('newFolderCharacter') },
+  { inputs: ['New:Top/Sub/new.md', 'Notes/Sub/Fine/a*b/new.md'], purposes: ['create'], expected: refused('newFolderCharacter') },
+  { inputs: ['Notes/New Folder/Deeper/new.md'], purposes: ['create'], expected: accepted() },
+  { inputs: ['Notes/a:b/x.md'], purposes: ['write', 'read'], expected: accepted() },
+  { inputs: ['Notes/a:b'], purposes: ['folder'], expected: accepted() },
+  { inputs: ['Notes/a:b/c*.md'], purposes: ['create'], expected: refused('createCharacter') },
+  { inputs: ['Notes/C#/new.md'], purposes: ['create'], setup: 'aliases', expected: accepted() },
+  { inputs: ['Notes/C#/x#y/new.md'], purposes: ['create'], setup: 'aliases', expected: refused('newFolderCharacter') },
+  {
+    inputs: ['Notes/Real/x#y/new.md'],
+    purposes: ['create'],
+    setup: 'aliases',
+    config: { protectedPaths: ['Private'] },
+    expected: refused('newFolderCharacter'),
+  },
+  { inputs: ['Notes/a]b.md', 'Notes/a>b.md'], purposes: ['create'], expected: refused('createCharacter') },
+  { inputs: DIRECTION_AND_SEPARATORS.map((character) => `Notes/a${character}b.md`), purposes: ['create'], expected: refused('createCharacter') },
+  { inputs: DIRECTION_AND_SEPARATORS.map((character) => `Notes/a${character}b/new.md`), purposes: ['create'], expected: refused('newFolderCharacter') },
+  { inputs: DIRECTION_AND_SEPARATORS.map((character) => `Notes/a${character}b.md`), purposes: ['write'], expected: accepted() },
+  {
+    inputs: ['Notes/a\u200db.md', 'Notes/\u2699\ufe0f.md', 'Notes/\u{1f468}\u200d\u{1f469}.md', 'Notes/a\u200bb/new.md'],
+    purposes: ['create'],
+    expected: accepted(),
+  },
+  { inputs: ['Notes/config/x.md'], purposes: ['read'], config: { configDir: 'config' }, expected: accepted() },
+  { inputs: ['~x/a.md'], purposes: ['read'], expected: accepted() },
+  { inputs: ['Notes', 'Notes/Sub'], purposes: ['folder'], config: { protectedPaths: ['Notes'] }, expected: accepted() },
 ];
 
 const CASES = ROWS.flatMap(expand);
 
-const recordingPort = (port: RealPathPort): { readonly port: RealPathPort; readonly asked: string[] } => {
+type Recording = { readonly port: RealPathPort; readonly asked: string[]; readonly listings: (readonly string[])[] };
+
+const recordingPort = (port: RealPathPort): Recording => {
   const asked: string[] = [];
+  const listings: (readonly string[])[] = [];
   const locate = (absolutePath: string): RealLocation => {
     asked.push(absolutePath);
     return port.locate(absolutePath);
   };
-  return { port: { vaultRoot: port.vaultRoot, locate }, asked };
+  const listedPaths = (): readonly string[] => {
+    const listed = port.listedPaths();
+    listings.push(listed);
+    return listed;
+  };
+  return { port: { vaultRoot: port.vaultRoot, locate, listedPaths }, asked, listings };
 };
+
+const listingNothing = (port: RealPathPort): RealPathPort => ({ ...port, listedPaths: () => [] });
 
 describe('createFakeRealPath', () => {
   it.each([
@@ -296,6 +421,27 @@ describe('createFakeRealPath', () => {
   it('gives the root as the vault root', () => {
     expect(fs.vaultRoot).toBe('/vault');
   });
+
+  it('lists every file, link and folder under the root once, relative to the root', () => {
+    const port = createFakeRealPath({
+      root: '/v',
+      files: ['/v/a.md', '/v/d/e/f.md', '/x/out.md'],
+      links: { '/v/l.md': '/v/a.md', '/v/d/gone.md': '/v/none.md', '/v/k': '/x', '/x/in': '/v/d' },
+    });
+    expect([...port.listedPaths()].sort()).toStrictEqual(['a.md', 'd', 'd/e', 'd/e/f.md', 'd/gone.md', 'k', 'l.md']);
+  });
+
+  it('lists the links of the fixture, but nothing behind a link and nothing outside the root', () => {
+    const listed = fs.listedPaths();
+    expect(listed).toEqual(expect.arrayContaining(['AGENTS.md', 'Notes/CLAUDE.md', 'Linked', 'Notes/gone.md']));
+    expect(listed).not.toContain('Linked/c.md');
+    expect(listed.filter((path) => path.includes('old') && path !== 'Notes/old')).toStrictEqual([]);
+    expect(listed.filter((path) => path.startsWith('/'))).toStrictEqual([]);
+  });
+
+  it('throws for a root that ends with a slash', () => {
+    expect(() => createFakeRealPath({ root: '/v/', files: [], links: {} })).toThrow(Error);
+  });
 });
 
 describe('path policy constants', () => {
@@ -307,9 +453,9 @@ describe('path policy constants', () => {
 });
 
 describe('checkPath', () => {
-  for (const { title, input, purpose, config, expected } of CASES) {
+  for (const { title, input, purpose, config, port, expected } of CASES) {
     it(title, () => {
-      expect(checkPath(input, purpose, config, fs)).toStrictEqual(expected);
+      expect(checkPath(input, purpose, config, port)).toStrictEqual(expected);
     });
   }
 
@@ -330,7 +476,7 @@ describe('checkPath', () => {
   });
 
   it('never puts an absolute path in a refusal message', () => {
-    const messages = CASES.map(({ input, purpose, config }) => checkPath(input, purpose, config, fs)).flatMap((result) =>
+    const messages = CASES.map(({ input, purpose, config, port }) => checkPath(input, purpose, config, port)).flatMap((result) =>
       result.ok ? [] : [result.error.message],
     );
     expect(messages.length).toBeGreaterThan(0);
@@ -344,26 +490,26 @@ describe('checkPath', () => {
   });
 
   it('asks about the whole target, then each shorter leading part, and never about the root', () => {
-    const recording = recordingPort(fs);
+    const recording = recordingPort(listingNothing(fs));
     expect(checkPath('Deep/Er/new.md', 'create', DEFAULTS, recording.port)).toStrictEqual(ok('Deep/Er/new.md'));
     expect(recording.asked).toStrictEqual(['/vault/Deep/Er/new.md', '/vault/Deep/Er', '/vault/Deep']);
   });
 
   it('stops asking at the first leading part that is not absent', () => {
-    const recording = recordingPort(fs);
+    const recording = recordingPort(listingNothing(fs));
     expect(checkPath('Notes/Deep/new.md', 'create', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/Deep/new.md'));
     expect(recording.asked).toStrictEqual(['/vault/Notes/Deep/new.md', '/vault/Notes/Deep', '/vault/Notes']);
   });
 
   it('asks about the linked folder in the spelling of the request, not of the entry', () => {
-    const recording = recordingPort(fs);
+    const recording = recordingPort(listingNothing(fs));
     const config = { ...DEFAULTS, readableLinkedFolders: ['/Cafe\u0301/'] };
     expect(checkPath('Caf\u00e9/c.md', 'read', config, recording.port)).toStrictEqual(ok('Caf\u00e9/c.md'));
     expect(recording.asked).toStrictEqual(['/vault/Caf\u00e9/c.md', '/vault/Caf\u00e9']);
   });
 
   it('asks about the path as sent, with nothing removed', () => {
-    const recording = recordingPort(fs);
+    const recording = recordingPort(listingNothing(fs));
     expect(checkPath('Notes/a\u200d.md', 'write', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/a\u200d.md'));
     expect(recording.asked).toStrictEqual(['/vault/Notes/a\u200d.md', '/vault/Notes']);
   });
@@ -383,13 +529,14 @@ describe('checkPath', () => {
     const port: RealPathPort = {
       vaultRoot: fs.vaultRoot,
       locate: (absolutePath) => (absolutePath === '/vault/Linked' ? { kind: 'unresolved' } : fs.locate(absolutePath)),
+      listedPaths: fs.listedPaths,
     };
     const config = { ...DEFAULTS, readableLinkedFolders: ['Linked'] };
     expect(checkPath('Linked/c.md', 'read', config, port)).toStrictEqual(err(RULES.linkedFolderMissing));
   });
 
   it('treats nothing as lying under an empty root', () => {
-    const port: RealPathPort = { vaultRoot: '', locate: fs.locate };
+    const port: RealPathPort = { vaultRoot: '', locate: fs.locate, listedPaths: fs.listedPaths };
     expect(checkPath('Notes/a.md', 'read', DEFAULTS, port)).toStrictEqual(err(RULES.outside));
   });
 
@@ -401,6 +548,131 @@ describe('checkPath', () => {
   it('applies the configuration folder rule to the real location relative to a linked folder', () => {
     const config = { ...DEFAULTS, configDir: 'inner', readableLinkedFolders: ['Linked'] };
     expect(checkPath('Linked/inner/d.md', 'read', config, fs)).toStrictEqual(err(RULES.configDir));
+  });
+
+  it('protects what lies under a listed path behind a link when the port lists it', () => {
+    const port: RealPathPort = { ...aliases, listedPaths: () => [...aliases.listedPaths(), 'Shortcut/sub'] };
+    const config = { ...DEFAULTS, protectedPaths: ['Shortcut/sub'] };
+    expect(checkPath('Notes/Real/sub/b.md', 'write', config, port)).toStrictEqual(err(RULES.protected));
+  });
+
+  it('does not list the vault for a read or a folder', () => {
+    const reading = recordingPort(aliases);
+    expect(checkPath('Notes/guide.md', 'read', DEFAULTS, reading.port)).toStrictEqual(ok('Notes/guide.md'));
+    const listing = recordingPort(aliases);
+    expect(checkPath('Notes', 'folder', DEFAULTS, listing.port)).toStrictEqual(ok('Notes'));
+    expect([reading.listings, listing.listings]).toStrictEqual([[], []]);
+  });
+
+  it.each([
+    { name: 'a hidden path', port: aliases, purpose: 'write', path: '.obsidian/x.md', rule: 'hidden' },
+    { name: 'a path that leads outside the vault', port: fs, purpose: 'write', path: 'Linked/c.md', rule: 'outsideChange' },
+    { name: 'a path that is not a note', port: fs, purpose: 'write', path: 'Notes/data.txt', rule: 'notWritable' },
+    { name: 'a link to a protected name', port: fs, purpose: 'write', path: 'Notes/alias.md', rule: 'protected' },
+    { name: 'a link to a file that is not a note', port: fs, purpose: 'write', path: 'Notes/note.md', rule: 'notWritable' },
+    { name: 'a folder that cannot be made', port: fs, purpose: 'create', path: 'Notes/a:b/new.md', rule: 'newFolderCharacter' },
+  ] as const)('does not list the vault to $purpose $name', ({ port, purpose, path, rule }) => {
+    const recording = recordingPort(port);
+    expect(checkPath(path, purpose, DEFAULTS, recording.port)).toStrictEqual(err(RULES[rule]));
+    expect(recording.listings).toStrictEqual([]);
+  });
+
+  it('lists the vault once and asks about no listed path when nothing is protected', () => {
+    const recording = recordingPort(aliases);
+    const config = { ...DEFAULTS, protectedNames: [] };
+    expect(checkPath('Notes/plain.md', 'write', config, recording.port)).toStrictEqual(ok('Notes/plain.md'));
+    expect(recording.listings).toHaveLength(1);
+    expect(recording.asked).toStrictEqual(['/vault/Notes/plain.md']);
+  });
+
+  it('asks about every listed path that ends with a protected name', () => {
+    const recording = recordingPort(aliases);
+    expect(checkPath('Notes/plain.md', 'write', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/plain.md'));
+    expect(recording.listings).toHaveLength(1);
+    expect(recording.asked[0]).toBe('/vault/Notes/plain.md');
+    expect(recording.asked.slice(1).sort()).toStrictEqual(['/vault/AGENTS.md', '/vault/GEMINI.md', '/vault/Old/CLAUDE.md', '/vault/Team/CLAUDE.md']);
+  });
+
+  it('asks about a listed path in the spelling the list gave', () => {
+    const recording = recordingPort({ ...fs, listedPaths: () => ['Cafe\u0301.md'] });
+    const config = { ...DEFAULTS, protectedNames: ['Caf\u00e9.md'] };
+    expect(checkPath('Notes/a.md', 'write', config, recording.port)).toStrictEqual(ok('Notes/a.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Notes/a.md', '/vault/Cafe\u0301.md']);
+  });
+
+  const answeringFrom =
+    (answers: ReadonlyMap<string, RealLocation>) =>
+    (absolutePath: string): RealLocation =>
+      answers.get(absolutePath) ?? { kind: 'absent' };
+
+  const protectedRootPort: RealPathPort = {
+    vaultRoot: '/vault',
+    locate: answeringFrom(
+      new Map<string, RealLocation>([
+        ['/vault/R', { kind: 'real', path: '/' }],
+        ['/vault/Notes', { kind: 'real', path: '/vault/Notes' }],
+        ['/vault/Notes/a.md', { kind: 'real', path: '/vault/Notes/a.md' }],
+      ]),
+    ),
+    listedPaths: () => ['R', 'Notes', 'Notes/a.md'],
+  };
+
+  it('protects everything when a protected path leads to the root of the file system', () => {
+    const config = { ...DEFAULTS, protectedPaths: ['R'] };
+    expect(checkPath('Notes/a.md', 'write', config, protectedRootPort)).toStrictEqual(err(RULES.protected));
+    expect(checkPath('Notes/a.md', 'read', config, protectedRootPort)).toStrictEqual(ok('Notes/a.md'));
+  });
+
+  it('protects only the root of the file system when a protected name leads to it', () => {
+    const config = { ...DEFAULTS, protectedNames: ['R'], protectedPaths: [] };
+    expect(checkPath('Notes/a.md', 'write', config, protectedRootPort)).toStrictEqual(ok('Notes/a.md'));
+  });
+
+  const linkedRootPort: RealPathPort = {
+    vaultRoot: '/vault',
+    locate: answeringFrom(
+      new Map<string, RealLocation>([
+        ['/vault/L', { kind: 'real', path: '/' }],
+        ['/vault/L/etc', { kind: 'real', path: '/etc' }],
+        ['/vault/L/etc/hosts.md', { kind: 'real', path: '/etc/hosts.md' }],
+      ]),
+    ),
+    listedPaths: () => [],
+  };
+
+  it.each([
+    { purpose: 'read', path: 'L/etc/hosts.md' },
+    { purpose: 'read', path: 'L/none.md' },
+    { purpose: 'folder', path: 'L' },
+    { purpose: 'folder', path: 'L/etc' },
+  ] as const)('refuses to $purpose $path through a linked folder that is the root of the file system', ({ purpose, path }) => {
+    const config = { ...DEFAULTS, readableLinkedFolders: ['L'] };
+    expect(checkPath(path, purpose, config, linkedRootPort)).toStrictEqual(err(RULES.notUnderLinkedFolder));
+  });
+
+  it.each([
+    { purpose: 'read', path: 'L/etc/hosts.md', folders: ['L', 'L/etc'], expected: ok('L/etc/hosts.md') },
+    { purpose: 'read', path: 'L/etc/hosts.md', folders: ['L/etc', 'L'], expected: ok('L/etc/hosts.md') },
+    { purpose: 'folder', path: 'L/etc', folders: ['L', 'L/etc'], expected: ok('L/etc') },
+    { purpose: 'read', path: 'L/none.md', folders: ['L', 'L/etc'], expected: err(RULES.notUnderLinkedFolder) },
+    { purpose: 'folder', path: 'L', folders: ['L', 'L/etc'], expected: err(RULES.notUnderLinkedFolder) },
+    { purpose: 'write', path: 'L/etc/hosts.md', folders: ['L', 'L/etc'], expected: err(RULES.outsideChange) },
+  ] as const)('judges each linked folder on its own when one leads to the root: $purpose $path with $folders', ({ purpose, path, folders, expected }) => {
+    const config = { ...DEFAULTS, readableLinkedFolders: folders };
+    expect(checkPath(path, purpose, config, linkedRootPort)).toStrictEqual(expected);
+  });
+
+  it('drops the empty segments of a listed path', () => {
+    const recording = recordingPort({ ...aliases, listedPaths: () => ['', '/', 'Team//CLAUDE.md'] });
+    expect(checkPath('Notes/plain.md', 'write', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/plain.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Notes/plain.md', '/vault/Team/CLAUDE.md']);
+  });
+
+  it('does not match a listed path with no segments to an entry with none', () => {
+    const recording = recordingPort({ ...aliases, listedPaths: () => ['', '/'] });
+    const config = { ...DEFAULTS, protectedNames: ['', '/'], protectedPaths: ['', '/'] };
+    expect(checkPath('Notes/plain.md', 'write', config, recording.port)).toStrictEqual(ok('Notes/plain.md'));
+    expect(recording.asked).toStrictEqual(['/vault/Notes/plain.md']);
   });
 });
 
