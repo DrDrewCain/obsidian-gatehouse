@@ -19,7 +19,15 @@ const longestLink = (links: readonly Link[], path: string): Link | undefined =>
     .filter(([key]) => isLeadingPart(key, path))
     .reduce<Link | undefined>((longest, link) => (longest === undefined || link[0].length > longest[0].length ? link : longest), undefined);
 
+const listedUnder = (root: string, paths: readonly string[]): readonly string[] => {
+  const isUnderRoot = (path: string): boolean => path.startsWith(`${root}/`);
+  const underRoot = paths.filter(isUnderRoot);
+  const withFolders = [...underRoot, ...underRoot.flatMap(foldersAbove).filter(isUnderRoot)];
+  return [...new Set(withFolders)].map((path) => path.slice(root.length + 1));
+};
+
 export const createFakeRealPath = (setup: FakeSetup): RealPathPort => {
+  if (setup.root.endsWith('/')) throw new Error('The root of a fake real path must not end with a slash.');
   const existing = new Set([setup.root, ...setup.files, ...setup.files.flatMap(foldersAbove)]);
   const links: readonly Link[] = Object.entries(setup.links);
 
@@ -34,5 +42,11 @@ export const createFakeRealPath = (setup: FakeSetup): RealPathPort => {
     return follow(`${target}${path.slice(key.length)}`, remaining - 1, reachedWholeLink || key === path);
   };
 
-  return { vaultRoot: setup.root, locate: (absolutePath) => follow(absolutePath, MAX_REPLACEMENTS, false) };
+  const listed = listedUnder(setup.root, [...setup.files, ...Object.keys(setup.links)]);
+
+  return {
+    vaultRoot: setup.root,
+    locate: (absolutePath) => follow(absolutePath, MAX_REPLACEMENTS, false),
+    listedPaths: () => [...listed],
+  };
 };

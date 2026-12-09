@@ -272,7 +272,7 @@ const recordingPort = (port: RealPathPort): { readonly port: RealPathPort; reado
     asked.push(absolutePath);
     return port.locate(absolutePath);
   };
-  return { port: { vaultRoot: port.vaultRoot, locate }, asked };
+  return { port: { vaultRoot: port.vaultRoot, locate, listedPaths: port.listedPaths }, asked };
 };
 
 describe('createFakeRealPath', () => {
@@ -295,6 +295,27 @@ describe('createFakeRealPath', () => {
 
   it('gives the root as the vault root', () => {
     expect(fs.vaultRoot).toBe('/vault');
+  });
+
+  it('lists every file, link and folder under the root once, relative to the root', () => {
+    const port = createFakeRealPath({
+      root: '/v',
+      files: ['/v/a.md', '/v/d/e/f.md', '/x/out.md'],
+      links: { '/v/l.md': '/v/a.md', '/v/d/gone.md': '/v/none.md', '/v/k': '/x', '/x/in': '/v/d' },
+    });
+    expect([...port.listedPaths()].sort()).toStrictEqual(['a.md', 'd', 'd/e', 'd/e/f.md', 'd/gone.md', 'k', 'l.md']);
+  });
+
+  it('lists the links of the fixture, but nothing behind a link and nothing outside the root', () => {
+    const listed = fs.listedPaths();
+    expect(listed).toEqual(expect.arrayContaining(['AGENTS.md', 'Notes/CLAUDE.md', 'Linked', 'Notes/gone.md']));
+    expect(listed).not.toContain('Linked/c.md');
+    expect(listed.filter((path) => path.includes('old') && path !== 'Notes/old')).toStrictEqual([]);
+    expect(listed.filter((path) => path.startsWith('/'))).toStrictEqual([]);
+  });
+
+  it('throws for a root that ends with a slash', () => {
+    expect(() => createFakeRealPath({ root: '/v/', files: [], links: {} })).toThrow(Error);
   });
 });
 
@@ -383,13 +404,14 @@ describe('checkPath', () => {
     const port: RealPathPort = {
       vaultRoot: fs.vaultRoot,
       locate: (absolutePath) => (absolutePath === '/vault/Linked' ? { kind: 'unresolved' } : fs.locate(absolutePath)),
+      listedPaths: fs.listedPaths,
     };
     const config = { ...DEFAULTS, readableLinkedFolders: ['Linked'] };
     expect(checkPath('Linked/c.md', 'read', config, port)).toStrictEqual(err(RULES.linkedFolderMissing));
   });
 
   it('treats nothing as lying under an empty root', () => {
-    const port: RealPathPort = { vaultRoot: '', locate: fs.locate };
+    const port: RealPathPort = { vaultRoot: '', locate: fs.locate, listedPaths: fs.listedPaths };
     expect(checkPath('Notes/a.md', 'read', DEFAULTS, port)).toStrictEqual(err(RULES.outside));
   });
 
