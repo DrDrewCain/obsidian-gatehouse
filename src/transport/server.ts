@@ -344,12 +344,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
   socket.on('close', onClose);
   helloTimer = setTimeout(onSilence, limits.helloTimeoutMs);
 
-  return {
-    drop: () => {
-      stopServing('closing');
-      socket.destroy();
-    },
-  };
+  return { drop: () => stopServing('closing') };
 };
 
 const statQuietly = (path: string): Result<boolean, string> => {

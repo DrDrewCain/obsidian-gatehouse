@@ -78,6 +78,12 @@ const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
+const turnsUntil = async (condition: () => boolean, ms: number): Promise<boolean> => {
+  const end = performance.now() + ms;
+  while (!condition() && performance.now() < end) await nextTurn();
+  return condition();
+};
+
 const gate = () => {
   let release = (): void => undefined;
   const opened = new Promise<void>((resolve) => {
@@ -86,9 +92,16 @@ const gate = () => {
   return { opened, open: (): void => release() };
 };
 
+const pathOf = (params: unknown): unknown => (typeof params === 'object' && params !== null && 'path' in params ? params.path : undefined);
+
 const handled = (outcome: Result<unknown, BridgeError>, path: string | null = null, changeId: string | null = null): Handled => ({ outcome, path, changeId });
 
 const echo: Answer = (call) => Promise.resolve(handled(ok({ echo: call.method })));
+
+const holdingFirst =
+  (held: { readonly opened: Promise<void> }): Answer =>
+  (call, index) =>
+    index === 0 ? held.opened.then(() => handled(ok({ held: true }))) : echo(call, index);
 
 const manualClock = () => {
   let now = START_TIME;
@@ -123,7 +136,12 @@ const recordingLog = (file: string) => {
     },
     recent: log.recent,
   };
-  return { activity, file, entries: log.recent, until: (count: number) => changed.until(() => log.recent().length >= count, `${count} activity entries`) };
+  return {
+    activity,
+    file,
+    entries: log.recent,
+    until: (count: number, ms: number = WAIT_MS) => changed.until(() => log.recent().length >= count, `${count} activity entries`, ms),
+  };
 };
 
 const clientsRecorder = () => {
@@ -457,6 +475,16 @@ describe('start and stop', () => {
     expect(started.ok).toBe(false);
   });
 
+  it('refuses as too long a socket path of 90 characters and 102 bytes', async () => {
+    const twoByteCharacters = 12 - (Buffer.byteLength(dir) - dir.length);
+    const socketPath = join(dir, `${'\u00e9'.repeat(twoByteCharacters)}${'x'.repeat(90 - dir.length - 1 - twoByteCharacters)}`);
+    expect(socketPath).toHaveLength(90);
+    expect(Buffer.byteLength(socketPath)).toBe(102);
+    const { server } = createBridge({ socketPath });
+    expect(await server.start()).toEqual(err('The socket path is too long: 102 bytes, at most 100.'));
+    expect(existsSync(socketPath)).toBe(false);
+  });
+
   it('starts on a socket path of exactly 100 bytes', async () => {
     const prefix = Buffer.byteLength(join(dir, 'x')) - 1;
     const socketPath = join(dir, 'x'.repeat(100 - prefix));
@@ -723,6 +751,40 @@ describe('a second hello', () => {
   });
 });
 
+describe('a second hello in its turn', () => {
+  it('a second hello behind a request the stub holds gets no reply until the stub lets go', async () => {
+    const held = gate();
+    const { socketPath, dispatcher } = await startBridge({ answer: holdingFirst(held) });
+    const client = connect(socketPath);
+    await greet(client);
+    client.send(requestFrame(2));
+    await dispatcher.until(1);
+    client.send(helloFrame(3, TOKEN));
+    client.sendRaw('\n');
+    expect(await client.next('reply to the empty line')).toEqual(failure(null, 'BAD_REQUEST', NOT_JSON_MESSAGE));
+    held.open();
+    expect(await client.next()).toEqual({ id: 2, ok: true, result: { held: true } });
+    expect(await client.next()).toEqual(failure(3, 'BAD_REQUEST', HELLO_AGAIN_MESSAGE));
+  });
+
+  it('with rateCapacity 3, a request, a second hello and a request leave nothing for a fourth, which gets RATE_LIMITED', async () => {
+    const held = gate();
+    const { socketPath, dispatcher } = await startBridge({ limits: { rateCapacity: 3 }, answer: holdingFirst(held) });
+    const client = connect(socketPath);
+    await greet(client);
+    client.sendRaw([requestFrame(2), helloFrame(3, TOKEN), requestFrame(4), requestFrame(5)].map((frame) => lineOf(frame)).join(''));
+    await dispatcher.until(1);
+    held.open();
+    const replies = [await client.next(), await client.next(), await client.next(), await client.next()];
+    expect(replies.find((reply) => idOf(reply) === 5)).toEqual(failure(5, 'RATE_LIMITED', RATE_MESSAGE));
+    expect(replies.filter((reply) => idOf(reply) !== 5)).toEqual([
+      { id: 2, ok: true, result: { held: true } },
+      failure(3, 'BAD_REQUEST', HELLO_AGAIN_MESSAGE),
+      { id: 4, ok: true, result: { echo: 'notes.read' } },
+    ]);
+  });
+});
+
 describe('requests after hello', () => {
   it('reach the dispatcher with the cleaned client name, and the reply carries the same id', async () => {
     const { socketPath, dispatcher } = await startBridge();
@@ -836,6 +898,24 @@ describe('requests after hello', () => {
     expect(await client.next()).toEqual(failure(14, 'RATE_LIMITED', QUEUE_MESSAGE));
     expect(dispatcher.calls).toHaveLength(1);
     expect(log.entries()).toEqual([entry('Claude Code', 'notes.read', { ok: false, code: 'RATE_LIMITED' })]);
+  });
+
+  it('with rateCapacity 4, maxQueuedRequests 1 and a stub that holds, five requests get: held, waiting, the queue sentence twice, then the rate sentence', async () => {
+    const held = gate();
+    const { socketPath } = await startBridge({ limits: { rateCapacity: 4, maxQueuedRequests: 1 }, answer: holdingFirst(held) });
+    const client = connect(socketPath);
+    await greet(client);
+    client.sendRaw([2, 3, 4, 5, 6].map((id) => lineOf(requestFrame(id))).join(''));
+    expect([await client.next(), await client.next(), await client.next()]).toEqual([
+      failure(4, 'RATE_LIMITED', QUEUE_MESSAGE),
+      failure(5, 'RATE_LIMITED', QUEUE_MESSAGE),
+      failure(6, 'RATE_LIMITED', RATE_MESSAGE),
+    ]);
+    held.open();
+    expect([await client.next(), await client.next()]).toEqual([
+      { id: 2, ok: true, result: { held: true } },
+      { id: 3, ok: true, result: { echo: 'notes.read' } },
+    ]);
   });
 
   it('with rateCapacity 2, the third request in a burst gets RATE_LIMITED and the connection stays open', async () => {
@@ -1131,6 +1211,85 @@ describe('replies', () => {
     for (const id of ids) received.push(idOf(await client.next(`reply ${id}`)));
     expect(received).toEqual(ids);
     expect(dispatcher.calls).toHaveLength(50);
+  });
+
+  it('a client that stops reading its replies and keeps writing finds its later lines not taken, and a request after it reads again is answered', async () => {
+    const mebibyte = 1024 * 1024;
+    const big = 'a'.repeat(mebibyte);
+    const { socketPath, log } = await startBridge({
+      answer: (call) => Promise.resolve(handled(ok(pathOf(call.params) === 'big.md' ? { text: big } : { fine: true }))),
+    });
+    const client = connect(socketPath);
+    await greet(client);
+    client.socket.pause();
+    client.send(requestFrame(2, 'notes.read', { path: 'big.md' }));
+    await log.until(1);
+    const pad = 'p'.repeat(mebibyte);
+    client.sendRaw([3, 4, 5, 6, 7, 8, 9, 10].map((id) => lineOf(requestFrame(id, 'notes.read', { path: 'f.md', pad }))).join(''));
+    await pause(300);
+    expect(client.socket.writableLength).toBeGreaterThanOrEqual(4 * mebibyte);
+    client.socket.resume();
+    client.send(requestFrame(11));
+    let reply = await client.next('reply 2');
+    while (idOf(reply) !== 11) reply = await client.next('reply 11');
+    expect(reply).toEqual({ id: 11, ok: true, result: { fine: true } });
+  });
+
+  const untakenText = 'a'.repeat(60_000);
+
+  const untakenRepliesThenTooLong = async (client: TestClient, log: ReturnType<typeof recordingLog>, count: number): Promise<void> => {
+    client.socket.pause();
+    let flowing = true;
+    for (let index = 0; index < count; index += 1) {
+      const id = 2 + index;
+      const readBefore = client.socket.bytesRead;
+      client.send(requestFrame(id));
+      if (!flowing) continue;
+      flowing = await log.until(index + 1, 600).then(
+        () => true,
+        () => false,
+      );
+      if (!flowing || index === count - 1) continue;
+      const replyBytes = Buffer.byteLength(lineOf({ id, ok: true, result: { text: untakenText } }));
+      flowing = await turnsUntil(() => client.socket.bytesRead >= readBefore + replyBytes, 600);
+      await nextTurn();
+    }
+    client.sendRaw(`${'x'.repeat(65_537)}\n`);
+  };
+
+  it('the flush deadline: when the refusal of a line that is too long is logged within 600 ms, the place is free within 1 second of it', async () => {
+    const logged: number[] = [];
+    for (const count of [1, 2, 3, 4]) {
+      const { socketPath, log, clients } = await startBridge({
+        socketPath: shortPath(`d${count}.sock`),
+        limits: { helloTimeoutMs: 400, maxConnections: 1, maxFrameBytes: 65_536 },
+        answer: () => Promise.resolve(handled(ok({ text: untakenText }))),
+      });
+      const client = connect(socketPath);
+      await greet(client);
+      await untakenRepliesThenTooLong(client, log, count);
+      const refused = await log.until(count + 1, 600).then(
+        () => true,
+        () => false,
+      );
+      if (refused) {
+        logged.push(count);
+        await within(clients.until((latest) => latest?.length === 0, 'removal of the client'), 1000, `free place after ${count} untaken replies`);
+      }
+    }
+    expect(logged).toContain(1);
+  });
+
+  it('stop while a connection is closing, with two replies untaken and a line that is too long, resolves within 1 second', async () => {
+    const { server, socketPath, log } = await startBridge({
+      limits: { helloTimeoutMs: 5000, maxFrameBytes: 65_536 },
+      answer: () => Promise.resolve(handled(ok({ text: untakenText }))),
+    });
+    const client = connect(socketPath);
+    await greet(client);
+    await untakenRepliesThenTooLong(client, log, 2);
+    await pause(100);
+    await within(server.stop(), 1000, 'stop');
   });
 
   it('a dispatcher that rejects, then throws, then answers gives INTERNAL, INTERNAL and the result', async () => {
