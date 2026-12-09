@@ -328,6 +328,21 @@ describe('start and stop', () => {
     await silent.closed();
   });
 
+  it('stop resolves while the dispatcher holds a request, and that request still gets its activity entry', async () => {
+    const held = gate();
+    const { server, socketPath, dispatcher, log } = await startBridge({ answer: () => held.opened.then(() => handled(ok({}), 'a.md')) });
+    const client = connect(socketPath);
+    await greet(client);
+    client.send(requestFrame(2));
+    await dispatcher.until(1);
+    await within(server.stop(), WAIT_MS, 'stop');
+    await client.closed();
+    expect(log.entries()).toEqual([]);
+    held.open();
+    await log.until(1);
+    expect(log.entries()).toEqual([entry('Claude Code', 'notes.read', { ok: true }, { path: 'a.md' })]);
+  });
+
   it('replaces a stale socket file that nothing listens on', async () => {
     const socketPath = shortPath('s.sock');
     const plain = await listenPlain(shortPath('o.sock'));
