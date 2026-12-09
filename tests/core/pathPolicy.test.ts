@@ -912,3 +912,59 @@ describe('normalizeVaultPath', () => {
     expect(normalizeVaultPath(input)).toStrictEqual(err(RULES[rule]));
   });
 });
+
+const asTheAppKeepsIt = (path: string): string =>
+  path
+    .replace(/[/\\]+/gu, '/')
+    .replace(/^\/|\/$/gu, '')
+    .replace(/[\u00a0\u202f]/gu, ' ')
+    .normalize('NFC');
+
+const SAMPLE_SEGMENTS: readonly string[] = [
+  'Notes',
+  'a.md',
+  'b.md',
+  'Sub',
+  'x y.md',
+  'x\u00a0y.md',
+  'x\u202fy.md',
+  'x\u2009y.md',
+  '\u00a0a.md',
+  'a.md\u00a0',
+  ' a.md',
+  'a.md ',
+  'Cafe\u0301.md',
+  'file:',
+  'FILE:',
+  'file:a.md',
+  'fi\u200cle:',
+  'a\\b.md',
+  '',
+  '.',
+  '..',
+  '~',
+  '.hidden.md',
+  'AGENTS.md',
+  'a\u200cb.md',
+  '\u10d0.md',
+  'a.md.',
+  'board.canvas',
+];
+
+const samplePaths = (segmentCount: number): readonly string[] =>
+  segmentCount === 1 ? SAMPLE_SEGMENTS : samplePaths(segmentCount - 1).flatMap((path) => SAMPLE_SEGMENTS.map((segment) => `${path}/${segment}`));
+
+describe('accepted paths', () => {
+  it('have one / between segments and none at either end, no no-break space, the NFC form and no leading file:', () => {
+    const results = [1, 2, 3]
+      .flatMap(samplePaths)
+      .flatMap((path) => [normalizeVaultPath(path), ...EVERY_PURPOSE.map((purpose) => checkPath(path, purpose, DEFAULTS, fs))]);
+    const acceptedPaths = results.flatMap((result) => (result.ok ? [result.value] : []));
+    const offending = acceptedPaths.filter(
+      (path) => path !== asTheAppKeepsIt(path) || path.startsWith('file:') || path.includes('\u00a0') || path.includes('\u202f'),
+    );
+    expect(offending).toStrictEqual([]);
+    expect(acceptedPaths.length).toBeGreaterThan(100);
+    expect(results.length - acceptedPaths.length).toBeGreaterThan(100);
+  });
+});
