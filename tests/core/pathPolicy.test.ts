@@ -110,6 +110,7 @@ const RULES = {
   linkedFolderMissing: { code: 'FORBIDDEN_PATH', message: 'The linked folder cannot be found.' },
   notUnderLinkedFolder: { code: 'FORBIDDEN_PATH', message: 'The path leads outside its linked folder.' },
   invisibleOnly: { code: 'FORBIDDEN_PATH', message: 'A segment of the path holds only invisible characters.' },
+  newFolderCharacter: { code: 'FORBIDDEN_PATH', message: 'A folder that would be made holds a character that a new folder cannot have.' },
 } as const satisfies Record<string, BridgeError>;
 
 type Rule = keyof typeof RULES;
@@ -166,6 +167,11 @@ const expand = (row: Row): readonly Case[] =>
       expected: expectedResult(input, row.expected),
     })),
   );
+
+const NEW_NAME_CHARACTERS: readonly string[] = ['*', '"', '<', '>', ':', '|', '?', '#', '^', '[', ']'];
+const DIRECTION_AND_SEPARATORS: readonly string[] = [
+  0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x2028, 0x2029,
+].map((codePoint) => String.fromCodePoint(codePoint));
 
 const ROWS: readonly Row[] = [
   { inputs: ['Notes/a.md'], purposes: ['read', 'write'], expected: accepted('Notes/a.md') },
@@ -344,6 +350,26 @@ const ROWS: readonly Row[] = [
   { inputs: ['Notes/plain2.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Locked'] }, expected: accepted() },
   { inputs: ['Notes/Real/sub/b.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Shortcut/sub'] }, expected: accepted() },
   { inputs: ['Shortcut/sub/b.md'], purposes: ['write'], setup: 'aliases', config: { protectedPaths: ['Shortcut/sub'] }, expected: refused('protected') },
+  { inputs: NEW_NAME_CHARACTERS.map((character) => `Notes/a${character}b/new.md`), purposes: ['create'], expected: refused('newFolderCharacter') },
+  { inputs: ['New:Top/Sub/new.md', 'Notes/Sub/Fine/a*b/new.md'], purposes: ['create'], expected: refused('newFolderCharacter') },
+  { inputs: ['Notes/New Folder/Deeper/new.md'], purposes: ['create'], expected: accepted() },
+  { inputs: ['Notes/a:b/x.md'], purposes: ['write', 'read'], expected: accepted() },
+  { inputs: ['Notes/a:b'], purposes: ['folder'], expected: accepted() },
+  { inputs: ['Notes/a:b/c*.md'], purposes: ['create'], expected: refused('createCharacter') },
+  { inputs: ['Notes/C#/new.md'], purposes: ['create'], setup: 'aliases', expected: accepted() },
+  { inputs: ['Notes/C#/x#y/new.md'], purposes: ['create'], setup: 'aliases', expected: refused('newFolderCharacter') },
+  { inputs: ['Notes/a]b.md', 'Notes/a>b.md'], purposes: ['create'], expected: refused('createCharacter') },
+  { inputs: DIRECTION_AND_SEPARATORS.map((character) => `Notes/a${character}b.md`), purposes: ['create'], expected: refused('createCharacter') },
+  { inputs: DIRECTION_AND_SEPARATORS.map((character) => `Notes/a${character}b/new.md`), purposes: ['create'], expected: refused('newFolderCharacter') },
+  { inputs: DIRECTION_AND_SEPARATORS.map((character) => `Notes/a${character}b.md`), purposes: ['write'], expected: accepted() },
+  {
+    inputs: ['Notes/a\u200db.md', 'Notes/\u2699\ufe0f.md', 'Notes/\u{1f468}\u200d\u{1f469}.md', 'Notes/a\u200bb/new.md'],
+    purposes: ['create'],
+    expected: accepted(),
+  },
+  { inputs: ['Notes/config/x.md'], purposes: ['read'], config: { configDir: 'config' }, expected: accepted() },
+  { inputs: ['~x/a.md'], purposes: ['read'], expected: accepted() },
+  { inputs: ['Notes', 'Notes/Sub'], purposes: ['folder'], config: { protectedPaths: ['Notes'] }, expected: accepted() },
 ];
 
 const CASES = ROWS.flatMap(expand);

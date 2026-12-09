@@ -25,6 +25,7 @@ const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 const NUSKHURI = /[\u2d00-\u2d2d]/gu;
 const NUSKHURI_TO_MKHEDRULI = 0x1c30;
 const CREATE_FORBIDDEN_CHARACTERS: readonly string[] = ['*', '"', '<', '>', ':', '|', '?', '#', '^', '[', ']'];
+const DIRECTION_OR_SEPARATOR = /[\p{Bidi_Control}\p{Zl}\p{Zp}]/u;
 
 const badRequest = (message: string): BridgeError => ({ code: 'BAD_REQUEST', message });
 const forbidden = (message: string): BridgeError => ({ code: 'FORBIDDEN_PATH', message });
@@ -48,6 +49,7 @@ const OUTSIDE_CHANGE = forbidden('A path that leads outside the vault cannot be 
 const LINKED_FOLDER_MISSING = forbidden('The linked folder cannot be found.');
 const NOT_UNDER_LINKED_FOLDER = forbidden('The path leads outside its linked folder.');
 const INVISIBLE_ONLY = forbidden('A segment of the path holds only invisible characters.');
+const NEW_FOLDER_CHARACTER = forbidden('A folder that would be made holds a character that a new folder cannot have.');
 
 const toNfc = (text: string): string => text.normalize('NFC');
 
@@ -137,10 +139,13 @@ const protectedRule: Rule = (segments, purpose, config) => {
   return isProtectedName || isProtectedPath ? PROTECTED : undefined;
 };
 
+const cannotBeNewName = (name: string): boolean =>
+  CREATE_FORBIDDEN_CHARACTERS.some((character) => name.includes(character)) || DIRECTION_OR_SEPARATOR.test(name);
+
 const createCharacterRule: Rule = (segments, purpose) => {
   const fileName = segments.at(-1);
   if (purpose !== 'create' || fileName === undefined) return undefined;
-  return CREATE_FORBIDDEN_CHARACTERS.some((character) => fileName.includes(character)) ? CREATE_CHARACTER : undefined;
+  return cannotBeNewName(fileName) ? CREATE_CHARACTER : undefined;
 };
 
 const RULES: readonly Rule[] = [
@@ -188,13 +193,18 @@ const otherNameRefusal = (realPath: string, purpose: PathPurpose, config: PathPo
   return fs.listedPaths().some((listed) => protectsOtherName(listed, realPath, config, fs)) ? PROTECTED : undefined;
 };
 
-const realPathOf = (segments: Segments, fs: RealPathPort): Result<string, BridgeError> => {
-  for (let count = segments.length; count > 0; count -= 1) {
-    const location = fs.locate(joinPath(fs.vaultRoot, segments.slice(0, count)));
+const newFolderRefusal = (segments: Segments, located: number, purpose: PathPurpose): BridgeError | undefined =>
+  purpose === 'create' && segments.slice(located, -1).some(cannotBeNewName) ? NEW_FOLDER_CHARACTER : undefined;
+
+type RealPath = { readonly path: string; readonly located: number };
+
+const realPathOf = (segments: Segments, fs: RealPathPort): Result<RealPath, BridgeError> => {
+  for (let located = segments.length; located > 0; located -= 1) {
+    const location = fs.locate(joinPath(fs.vaultRoot, segments.slice(0, located)));
     if (location.kind === 'unresolved') return err(UNRESOLVED);
-    if (location.kind === 'real') return ok(joinPath(location.path, segments.slice(count)));
+    if (location.kind === 'real') return ok({ path: joinPath(location.path, segments.slice(located)), located });
   }
-  return ok(joinPath(fs.vaultRoot, segments));
+  return ok({ path: joinPath(fs.vaultRoot, segments), located: 0 });
 };
 
 const linkedFolderRefusal = (
@@ -236,9 +246,10 @@ const realLocationRefusal = (
 ): BridgeError | undefined => {
   const realPath = realPathOf(segments, fs);
   if (!realPath.ok) return realPath.error;
-  const insideRoot = segmentsUnder(fs.vaultRoot, realPath.value);
-  if (insideRoot !== undefined) return ruleRefusal(insideRoot, purpose, config) ?? otherNameRefusal(realPath.value, purpose, config, fs);
-  return outsideRefusal(segments, realPath.value, purpose, config, fs);
+  const { path, located } = realPath.value;
+  const insideRoot = segmentsUnder(fs.vaultRoot, path);
+  if (insideRoot === undefined) return outsideRefusal(segments, path, purpose, config, fs);
+  return ruleRefusal(insideRoot, purpose, config) ?? newFolderRefusal(segments, located, purpose) ?? otherNameRefusal(path, purpose, config, fs);
 };
 
 export const checkPath = (
