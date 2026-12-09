@@ -189,6 +189,7 @@ type TestClient = {
   readonly next: (what?: string) => Promise<unknown>;
   readonly connected: () => Promise<void>;
   readonly closed: (ms?: number) => Promise<void>;
+  readonly gone: (ms?: number) => Promise<void>;
   readonly isClosed: () => boolean;
 };
 
@@ -200,13 +201,17 @@ const connect = (path: string, allowHalfOpen = false): TestClient => {
   let read = 0;
   let isConnected = false;
   let isClosed = false;
+  let isGone = false;
   const markClosed = (): void => {
     isClosed = true;
     changed.notify();
   };
   socket.on('error', markClosed);
   socket.on('end', markClosed);
-  socket.on('close', markClosed);
+  socket.on('close', () => {
+    isGone = true;
+    markClosed();
+  });
   socket.on('connect', () => {
     isConnected = true;
     changed.notify();
@@ -245,9 +250,21 @@ const connect = (path: string, allowHalfOpen = false): TestClient => {
     },
     connected: () => changed.until(() => isConnected, 'connection'),
     closed: (ms = WAIT_MS) => changed.until(() => isClosed, 'close of the connection', ms),
+    gone: (ms = WAIT_MS) => changed.until(() => isGone, 'close of the socket', ms),
     isClosed: () => isClosed,
   };
 };
+
+const codeOf = (error: Error): string => ('code' in error && typeof error.code === 'string' ? error.code : error.message);
+
+const writeOutcome = (socket: Socket, data: string): Promise<string> =>
+  within(
+    new Promise<string>((resolve) => {
+      socket.write(data, (error) => resolve(error instanceof Error ? codeOf(error) : 'written'));
+    }),
+    WAIT_MS,
+    'outcome of a write',
+  );
 
 const greet = async (client: TestClient, name = 'Claude Code', level: Level = 'read'): Promise<void> => {
   client.send(helloFrame(1, TOKEN, name));
@@ -852,6 +869,53 @@ describe('connections', () => {
     first.send(requestFrame(2));
     expect(await first.next()).toEqual({ id: 2, ok: true, result: { echo: 'notes.read' } });
     expect(log.entries()).toEqual([entry('Claude Code', 'notes.read', { ok: true })]);
+  });
+
+  it('with maxConnections 1, a refused client that writes hello on connect has the refusal when its socket closes within 1 second, in each of 50 tries; one that sends nothing too', async () => {
+    const { server, socketPath, dispatcher, log } = await startBridge({ limits: { maxConnections: 1, helloTimeoutMs: 5000 } });
+    await greet(connect(socketPath));
+    const refusal = failure(null, 'RATE_LIMITED', CONNECTIONS_MESSAGE);
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const eager = connect(socketPath);
+      eager.socket.on('connect', () => eager.send(helloFrame(1, TOKEN, 'Eager')));
+      await eager.gone(1000);
+      expect(await eager.next(`refusal in try ${attempt + 1}`)).toEqual(refusal);
+      expect(server.clients()).toEqual(['Claude Code']);
+    }
+    const silent = connect(socketPath);
+    const refusedAndGone = async (): Promise<void> => {
+      expect(await silent.next('refusal')).toEqual(refusal);
+      await silent.gone();
+    };
+    await within(refusedAndGone(), 1000, 'refusal and close of a silent client');
+    expect(dispatcher.calls).toEqual([]);
+    expect(server.clients()).toEqual(['Claude Code']);
+    expect(log.entries()).toEqual([]);
+  });
+
+  it('with helloTimeoutMs 400, a refused half-open client has the refusal at once; a byte it writes 200 ms later is taken and one 700 ms later fails with EPIPE', async () => {
+    const { socketPath } = await startBridge({ limits: { maxConnections: 1, helloTimeoutMs: 400 } });
+    await greet(connect(socketPath));
+    const waiting = connect(socketPath, true);
+    expect(await waiting.next('refusal')).toEqual(failure(null, 'RATE_LIMITED', CONNECTIONS_MESSAGE));
+    await pause(200);
+    expect(await writeOutcome(waiting.socket, 'x')).toBe('written');
+    await pause(500);
+    expect(await writeOutcome(waiting.socket, 'x')).toBe('EPIPE');
+  });
+
+  it('only one refused client waits with maxConnections 1: a further one is let go once its refusal is flushed and the waiting one is not; stop resolves within 1 second', async () => {
+    const { server, socketPath } = await startBridge({ limits: { maxConnections: 1, helloTimeoutMs: 5000 } });
+    await greet(connect(socketPath));
+    const refusal = failure(null, 'RATE_LIMITED', CONNECTIONS_MESSAGE);
+    const waiting = connect(socketPath, true);
+    expect(await waiting.next('refusal of the waiting client')).toEqual(refusal);
+    const further = connect(socketPath, true);
+    expect(await further.next('refusal of the further client')).toEqual(refusal);
+    await pause(300);
+    expect(await writeOutcome(further.socket, 'x')).toBe('EPIPE');
+    expect(await writeOutcome(waiting.socket, 'x')).toBe('written');
+    await within(server.stop(), 1000, 'stop');
   });
 
   it('a client that ends its side while the stub holds its request is closed by the server within 1 second, and the request is still logged', async () => {

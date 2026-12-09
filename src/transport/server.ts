@@ -187,6 +187,13 @@ const destroyAfterFlush = (socket: Socket, line: string, deadlineMs: number): vo
   socket.write(line, () => socket.destroy());
 };
 
+const endThenWait = (socket: Socket, line: string, deadlineMs: number): void => {
+  const deadline = setTimeout(() => socket.destroy(), deadlineMs);
+  socket.once('close', () => clearTimeout(deadline));
+  socket.resume();
+  socket.end(line);
+};
+
 const openConnection = (socket: Socket, context: Context): Connection => {
   const { options, limits } = context;
   const decoder = createFrameDecoder(limits.maxFrameBytes);
@@ -429,6 +436,7 @@ export const createBridgeServer = (options: BridgeServerOptions): BridgeServer =
   const places = new Map<Socket, Connection>();
   const names = new Map<Socket, string>();
   const closings = new Map<Socket, Promise<void>>();
+  const waiting = new Set<Socket>();
   let begun = false;
   let stopped = false;
   let starting: Promise<unknown> = Promise.resolve();
@@ -479,12 +487,24 @@ export const createBridgeServer = (options: BridgeServerOptions): BridgeServer =
     closings.set(socket, closed);
   };
 
+  const turnAway = (socket: Socket): void => {
+    const line = encodeFrame(failure(null, 'RATE_LIMITED', CONNECTIONS_MESSAGE));
+    const stillWaiting = [...waiting].filter((held) => !held.destroyed);
+    if (stillWaiting.length >= limits.maxConnections) {
+      destroyAfterFlush(socket, line, limits.helloTimeoutMs);
+      return;
+    }
+    waiting.add(socket);
+    socket.once('close', () => waiting.delete(socket));
+    endThenWait(socket, line, limits.helloTimeoutMs);
+  };
+
   const accept = (socket: Socket): void => {
     socket.on('error', ignore);
     track(socket);
     socket.on('end', () => socket.destroy());
     if (places.size >= limits.maxConnections) {
-      destroyAfterFlush(socket, encodeFrame(failure(null, 'RATE_LIMITED', CONNECTIONS_MESSAGE)), limits.helloTimeoutMs);
+      turnAway(socket);
       return;
     }
     places.set(socket, openConnection(socket, context));
