@@ -1,13 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import { matchNote, splitQuery } from '../../src/core/search';
+import { utf8Length } from '../../src/core/utf8';
 import { LIMITS } from '../../src/shared/protocol';
+import type { SearchLine } from '../../src/shared/protocol';
 
 const ACUTE = String.fromCodePoint(0x301);
 const GRAVE = String.fromCodePoint(0x300);
 const GRAVE_BELOW = String.fromCodePoint(0x316);
 const E_ACUTE = String.fromCodePoint(0xe9);
+const ONE = String.fromCodePoint(0x4e00);
+const KA = String.fromCodePoint(0x304b);
+const VOICED_MARK = String.fromCodePoint(0x3099);
+const GA = String.fromCodePoint(0x304c);
+const GRINNING_FACE = String.fromCodePoint(0x1f600);
+const HANGUL_VOWEL_A = String.fromCodePoint(0x1161);
+const GURUNG_KHEMA_MARK = String.fromCodePoint(0x16126);
+const LAST_BELOW_JOINING = String.fromCodePoint(0x2ff);
+const CAPITAL_ALPHA = String.fromCodePoint(0x391);
+const CAPITAL_SIGMA = String.fromCodePoint(0x3a3);
+const SMALL_ALPHA = String.fromCodePoint(0x3b1);
+const SMALL_SIGMA = String.fromCodePoint(0x3c3);
 const WITHIN_MS = 2_000;
 const QUARTER_NOTE = LIMITS.maxNoteBytes / 4;
+const PATH = 'n.md';
+
+const lineOne = (content: string): readonly SearchLine[] => [{ line: 1, text: content }];
+
+const timed = <T>(work: () => T): { readonly result: T; readonly took: number } => {
+  const started = performance.now();
+  const result = work();
+  return { result, took: performance.now() - started };
+};
 
 describe('splitQuery', () => {
   it('splits on whitespace and ignores case', () => {
@@ -109,31 +132,87 @@ describe('matchNote', () => {
   });
 });
 
-describe('matchNote with a run of combining marks', () => {
-  it('folds a content with a run of 30 marks to NFC', () => {
-    const content = `cafe${ACUTE} x${GRAVE.repeat(30)}`;
-    expect(matchNote('a.md', content, splitQuery(`caf${E_ACUTE}`))).toEqual([{ line: 1, text: content }]);
+describe('matchNote with long runs of code units at or above U+0300', () => {
+  it('does not cut a run of exactly 128', () => {
+    const content = `${ONE.repeat(126)}${KA}${VOICED_MARK}`;
+    expect(matchNote(PATH, content, splitQuery(GA))).toEqual(lineOne(content));
   });
 
-  it('only lower-cases a content with a run of 31 marks', () => {
-    const content = `cafe${ACUTE} x${GRAVE.repeat(31)}`;
-    expect(matchNote('a.md', content, splitQuery(`caf${E_ACUTE}`))).toBeNull();
-    expect(matchNote('a.md', content, splitQuery('caf'))).toEqual([{ line: 1, text: content }]);
-    expect(matchNote('a.md', content, splitQuery('x'))).toEqual([{ line: 1, text: content }]);
+  it('cuts a run of 129 between its last two code units', () => {
+    const content = `${ONE.repeat(127)}${KA}${VOICED_MARK}`;
+    expect(matchNote(PATH, content, splitQuery(GA))).toBeNull();
+    expect(matchNote(PATH, content, splitQuery(KA))).toEqual(lineOne(content));
   });
 
-  it('still ignores case in a content with a run of 31 marks', () => {
-    const content = `CAFE${ACUTE} X${GRAVE.repeat(31)}`;
-    expect(matchNote('a.md', content, splitQuery('caf x'))).toEqual([{ line: 1, text: content }]);
+  it('keeps a pair together when it comes before the cut', () => {
+    const content = `${ONE.repeat(126)}${KA}${VOICED_MARK}${ONE}`;
+    expect(matchNote(PATH, content, splitQuery(GA))).toEqual(lineOne(content));
   });
 
-  it('matches a note of one byte over 1 MiB of marks out of order, in under 2,000 ms', () => {
+  it('cuts again after the 256th code unit of a run', () => {
+    const content = `${ONE.repeat(255)}${KA}${VOICED_MARK}`;
+    expect(matchNote(PATH, content, splitQuery(GA))).toBeNull();
+  });
+
+  it('starts the count again at a space', () => {
+    const content = `${ONE.repeat(100)} ${ONE.repeat(27)}${KA}${VOICED_MARK}`;
+    expect(matchNote(PATH, content, splitQuery(GA))).toEqual(lineOne(content));
+  });
+
+  it('counts a character outside the BMP as two code units', () => {
+    const content = `${GRINNING_FACE.repeat(63)}${ONE}${KA}${VOICED_MARK}`;
+    expect(matchNote(PATH, content, splitQuery(GA))).toBeNull();
+  });
+
+  it('puts back a surrogate pair that a cut falls inside', () => {
+    const content = `${ONE.repeat(127)}${GRINNING_FACE}`;
+    expect(matchNote(PATH, content, splitQuery(GRINNING_FACE))).toEqual(lineOne(content));
+  });
+
+  it('still joins the letter before a long run to its first mark', () => {
+    const content = `e${ACUTE.repeat(129)}`;
+    expect(matchNote(PATH, content, splitQuery(E_ACUTE))).toEqual(lineOne(content));
+    expect(matchNote(PATH, content, splitQuery('e'))).toBeNull();
+  });
+
+  it('folds a line before a long run in another line as before', () => {
+    const content = `cafe${ACUTE}\nx${GRAVE.repeat(129)}`;
+    const expected = [{ line: 1, text: `cafe${ACUTE}` }];
+    expect(matchNote(PATH, content, splitQuery(`caf${E_ACUTE}`))).toEqual(expected);
+    expect(matchNote(PATH, content, splitQuery(`cafe${ACUTE}`))).toEqual(expected);
+    expect(matchNote(PATH, content, splitQuery('cafe'))).toBeNull();
+  });
+
+  it('counts U+0300 itself in a run', () => {
+    const content = `${GRAVE.repeat(127)}${KA}${VOICED_MARK}`;
+    expect(matchNote(PATH, content, splitQuery(GA))).toBeNull();
+  });
+
+  it('does not count U+02FF in a run', () => {
+    const content = `${LAST_BELOW_JOINING.repeat(127)}${KA}${VOICED_MARK}`;
+    expect(matchNote(PATH, content, splitQuery(GA))).toEqual(lineOne(content));
+  });
+
+  it('lower-cases the joined pieces once, so a sigma before a cut is not taken as final', () => {
+    const content = `${CAPITAL_ALPHA.repeat(127)}${CAPITAL_SIGMA}${CAPITAL_ALPHA}`;
+    expect(matchNote(PATH, content, splitQuery(`${SMALL_ALPHA}${SMALL_SIGMA}${SMALL_ALPHA}`))).toEqual(lineOne(content));
+  });
+
+  it('matches a note one byte over 1 MiB of a letter and marks out of order, in under 2,000 ms', () => {
     const content = `e${ACUTE.repeat(QUARTER_NOTE)}${GRAVE_BELOW.repeat(QUARTER_NOTE)}`;
-    const terms = splitQuery('e');
-    const started = performance.now();
-    const lines = matchNote('a.md', content, terms);
-    const took = performance.now() - started;
-    expect(lines).toEqual([{ line: 1, text: content.slice(0, LIMITS.searchLineLength) }]);
+    const terms = splitQuery(E_ACUTE);
+    expect(utf8Length(content)).toBe(LIMITS.maxNoteBytes + 1);
+    const { result, took } = timed(() => matchNote(PATH, content, terms));
+    expect(result).toEqual(lineOne(content.slice(0, LIMITS.searchLineLength)));
+    expect(took).toBeLessThan(WITHIN_MS);
+  });
+
+  it('matches a note of joining vowels and marks with no long run of marks, in under 2,000 ms', () => {
+    const content = `${`${HANGUL_VOWEL_A}${GURUNG_KHEMA_MARK.repeat(30)}`.repeat(8_524)} zz`;
+    const terms = splitQuery('zz');
+    expect(utf8Length(content)).toBe(1_048_455);
+    const { result, took } = timed(() => matchNote(PATH, content, terms));
+    expect(result).toEqual(lineOne(content.slice(0, LIMITS.searchLineLength)));
     expect(took).toBeLessThan(WITHIN_MS);
   });
 });

@@ -2,13 +2,38 @@ import { LIMITS } from '../shared/protocol';
 import type { SearchLine } from '../shared/protocol';
 
 const WHITESPACE = /\s+/u;
-const LONG_MARK_RUN = /(?<!\p{M})\p{M}{31,}/u;
 const LF = '\n';
 const CR = '\r';
 const HIGH_SURROGATE_FIRST = 0xd800;
 const HIGH_SURROGATE_LAST = 0xdbff;
+const FIRST_JOINING_CODE = 0x300;
+const MAX_JOINING_RUN = 128;
 
-const folded = (text: string): string => (LONG_MARK_RUN.test(text) ? text.toLowerCase() : text.normalize('NFC').toLowerCase());
+const piecesOf = (text: string): readonly string[] => {
+  const pieces: string[] = [];
+  let start = 0;
+  let run = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) < FIRST_JOINING_CODE) {
+      run = 0;
+      continue;
+    }
+    if (run === MAX_JOINING_RUN) {
+      pieces.push(text.slice(start, index));
+      start = index;
+      run = 0;
+    }
+    run += 1;
+  }
+  pieces.push(text.slice(start));
+  return pieces;
+};
+
+const folded = (text: string): string =>
+  piecesOf(text)
+    .map((piece) => piece.normalize('NFC'))
+    .join('')
+    .toLowerCase();
 
 const withoutCarriageReturn = (line: string): string => (line.endsWith(CR) ? line.slice(0, -1) : line);
 
