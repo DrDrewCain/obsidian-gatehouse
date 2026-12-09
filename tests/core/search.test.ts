@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { matchNote, splitQuery } from '../../src/core/search';
 import { LIMITS } from '../../src/shared/protocol';
 
+const ACUTE = String.fromCodePoint(0x301);
+const GRAVE = String.fromCodePoint(0x300);
+const GRAVE_BELOW = String.fromCodePoint(0x316);
+const E_ACUTE = String.fromCodePoint(0xe9);
+const WITHIN_MS = 2_000;
+const QUARTER_NOTE = LIMITS.maxNoteBytes / 4;
+
 describe('splitQuery', () => {
   it('splits on whitespace and ignores case', () => {
     expect(splitQuery('  Foo   bar ')).toEqual(['foo', 'bar']);
@@ -99,5 +106,34 @@ describe('matchNote', () => {
     expect(matchNote('a.md', 'a+b\n', ['a+b'])).toEqual([{ line: 1, text: 'a+b' }]);
     expect(matchNote('a.md', 'aab\n', ['a+b'])).toBeNull();
     expect(matchNote('a.md', 'xyz\n', ['.*'])).toBeNull();
+  });
+});
+
+describe('matchNote with a run of combining marks', () => {
+  it('folds a content with a run of 30 marks to NFC', () => {
+    const content = `cafe${ACUTE} x${GRAVE.repeat(30)}`;
+    expect(matchNote('a.md', content, splitQuery(`caf${E_ACUTE}`))).toEqual([{ line: 1, text: content }]);
+  });
+
+  it('only lower-cases a content with a run of 31 marks', () => {
+    const content = `cafe${ACUTE} x${GRAVE.repeat(31)}`;
+    expect(matchNote('a.md', content, splitQuery(`caf${E_ACUTE}`))).toBeNull();
+    expect(matchNote('a.md', content, splitQuery('caf'))).toEqual([{ line: 1, text: content }]);
+    expect(matchNote('a.md', content, splitQuery('x'))).toEqual([{ line: 1, text: content }]);
+  });
+
+  it('still ignores case in a content with a run of 31 marks', () => {
+    const content = `CAFE${ACUTE} X${GRAVE.repeat(31)}`;
+    expect(matchNote('a.md', content, splitQuery('caf x'))).toEqual([{ line: 1, text: content }]);
+  });
+
+  it('matches a note of one byte over 1 MiB of marks out of order, in under 2,000 ms', () => {
+    const content = `e${ACUTE.repeat(QUARTER_NOTE)}${GRAVE_BELOW.repeat(QUARTER_NOTE)}`;
+    const terms = splitQuery('e');
+    const started = performance.now();
+    const lines = matchNote('a.md', content, terms);
+    const took = performance.now() - started;
+    expect(lines).toEqual([{ line: 1, text: content.slice(0, LIMITS.searchLineLength) }]);
+    expect(took).toBeLessThan(WITHIN_MS);
   });
 });
