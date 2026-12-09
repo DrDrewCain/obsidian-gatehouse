@@ -40,14 +40,21 @@ const walk = async (directory) => {
   return { files, problems };
 };
 
-const suppressionProblems = async (path) => {
-  const text = (await readFile(path, 'utf8')).toLowerCase();
-  return SUPPRESSION_WORDS.filter((word) => text.includes(word)).map((word) => `${path}: contains ${word}`);
+const DECLARE_WORD = /\bdeclare\b/;
+
+const declareProblems = (path, text) =>
+  !path.endsWith('.d.ts') && DECLARE_WORD.test(text) ? [`${path}: contains declare`] : [];
+
+const sourceProblems = async (path) => {
+  const text = await readFile(path, 'utf8');
+  const lowered = text.toLowerCase();
+  const suppressions = SUPPRESSION_WORDS.filter((word) => lowered.includes(word)).map((word) => `${path}: contains ${word}`);
+  return [...suppressions, ...declareProblems(path, text)];
 };
 
 const main = async () => {
   const { files, problems } = await walk(SOURCE);
-  for (const path of files) problems.push(...(await suppressionProblems(path)));
+  for (const path of files) problems.push(...(await sourceProblems(path)));
   const covered = coveredFileCount(await readStdin());
   if (covered === undefined) problems.push('lint report has no file count');
   else if (covered !== files.length) problems.push(`lint covered ${covered} files but ${SOURCE}/ holds ${files.length}`);
