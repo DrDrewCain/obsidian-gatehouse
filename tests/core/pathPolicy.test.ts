@@ -866,6 +866,29 @@ describe('checkPath', () => {
   ] as const)('does not count a real path that differs from the root in letter case as in the vault: $purpose', ({ purpose, expected }) => {
     expect(checkPath('Up.md', purpose, DEFAULTS, upperCaseRootPort)).toStrictEqual(expected);
   });
+
+  it('reads the list of the vault anew for every change', () => {
+    const listings: (readonly string[])[] = [];
+    const port: RealPathPort = {
+      vaultRoot: '/vault',
+      locate: answeringFrom(
+        new Map<string, RealLocation>([
+          ['/vault/AGENTS.md', real('/vault/Notes/guide.md')],
+          ['/vault/Notes/guide.md', real('/vault/Notes/guide.md')],
+          ['/vault/Notes', real('/vault/Notes')],
+        ]),
+      ),
+      listedPaths: () => {
+        const listed = listings.length === 0 ? [] : ['AGENTS.md'];
+        listings.push(listed);
+        return listed;
+      },
+    };
+    const config = { ...DEFAULTS, protectedNames: ['AGENTS.md'] };
+    expect(checkPath('Notes/guide.md', 'write', config, port)).toStrictEqual(ok('Notes/guide.md'));
+    expect(checkPath('Notes/guide.md', 'write', config, port)).toStrictEqual(err(RULES.protected));
+    expect(listings).toHaveLength(2);
+  });
 });
 
 describe('normalizeVaultPath', () => {
