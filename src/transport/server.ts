@@ -80,19 +80,25 @@ export const newToken = (): string => randomBytes(TOKEN_BYTES).toString('hex');
 export const tokensMatch = (given: string, expected: string): boolean => timingSafeEqual(digest(given), digest(expected));
 
 const createFifo = <T>(): Fifo<T> => {
-  let items: T[] = [];
+  const items = new Map<number, T>();
   let head = 0;
-  const clear = (): void => {
-    items = [];
-    head = 0;
+  let tail = 0;
+  const push = (item: T): void => {
+    items.set(tail, item);
+    tail += 1;
   };
   const shift = (): T | undefined => {
-    const item = items[head];
+    if (head === tail) return undefined;
+    const item = items.get(head);
+    items.delete(head);
     head += 1;
-    if (head >= items.length) clear();
     return item;
   };
-  return { push: (item) => items.push(item), shift, size: () => items.length - head, clear };
+  const clear = (): void => {
+    items.clear();
+    head = tail;
+  };
+  return { push, shift, size: () => items.size, clear };
 };
 
 const methodName = (method: string): string => (isMethod(method) ? method : UNKNOWN_METHOD);
