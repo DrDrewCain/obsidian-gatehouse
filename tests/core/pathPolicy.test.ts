@@ -650,6 +650,18 @@ describe('checkPath', () => {
     expect(checkPath(path, purpose, config, linkedRootPort)).toStrictEqual(err(RULES.notUnderLinkedFolder));
   });
 
+  it.each([
+    { purpose: 'read', path: 'L/etc/hosts.md', folders: ['L', 'L/etc'], expected: ok('L/etc/hosts.md') },
+    { purpose: 'read', path: 'L/etc/hosts.md', folders: ['L/etc', 'L'], expected: ok('L/etc/hosts.md') },
+    { purpose: 'folder', path: 'L/etc', folders: ['L', 'L/etc'], expected: ok('L/etc') },
+    { purpose: 'read', path: 'L/none.md', folders: ['L', 'L/etc'], expected: err(RULES.notUnderLinkedFolder) },
+    { purpose: 'folder', path: 'L', folders: ['L', 'L/etc'], expected: err(RULES.notUnderLinkedFolder) },
+    { purpose: 'write', path: 'L/etc/hosts.md', folders: ['L', 'L/etc'], expected: err(RULES.outsideChange) },
+  ] as const)('judges each linked folder on its own when one leads to the root: $purpose $path with $folders', ({ purpose, path, folders, expected }) => {
+    const config = { ...DEFAULTS, readableLinkedFolders: folders };
+    expect(checkPath(path, purpose, config, linkedRootPort)).toStrictEqual(expected);
+  });
+
   it('drops the empty segments of a listed path', () => {
     const recording = recordingPort({ ...aliases, listedPaths: () => ['', '/', 'Team//CLAUDE.md'] });
     expect(checkPath('Notes/plain.md', 'write', DEFAULTS, recording.port)).toStrictEqual(ok('Notes/plain.md'));
