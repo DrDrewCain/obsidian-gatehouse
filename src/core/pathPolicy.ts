@@ -179,11 +179,17 @@ const isAtOrUnder = (base: string, path: string): boolean => base === FILE_SYSTE
 
 const listedSegments = (listed: string): Segments => listed.split('/').filter(isPresent);
 
-const protectsOtherName = (listed: string, realPath: string, config: PathPolicyConfig, fs: RealPathPort): boolean => {
+const protectsOtherName = (
+  listed: string,
+  realPath: string,
+  judgedNames: readonly Segments[],
+  judgedPaths: readonly Segments[],
+  fs: RealPathPort,
+): boolean => {
   const segments = listedSegments(listed);
   const judgedListed = segments.map((segment) => judged(toNfc(segment)));
-  const byName = config.protectedNames.some((entry) => endsWithSegments(judgedListed, judgedEntrySegments(entry)));
-  const byPath = config.protectedPaths.some((entry) => equalsSegments(judgedListed, judgedEntrySegments(entry)));
+  const byName = judgedNames.some((entry) => endsWithSegments(judgedListed, entry));
+  const byPath = judgedPaths.some((entry) => equalsSegments(judgedListed, entry));
   if (!byName && !byPath) return false;
   const location = fs.locate(joinPath(fs.vaultRoot, segments));
   if (location.kind !== 'real') return false;
@@ -192,7 +198,9 @@ const protectsOtherName = (listed: string, realPath: string, config: PathPolicyC
 
 const otherNameRefusal = (realPath: string, purpose: PathPurpose, config: PathPolicyConfig, fs: RealPathPort): BridgeError | undefined => {
   if (!isChange(purpose)) return undefined;
-  return fs.listedPaths().some((listed) => protectsOtherName(listed, realPath, config, fs)) ? PROTECTED : undefined;
+  const judgedNames = config.protectedNames.map(judgedEntrySegments);
+  const judgedPaths = config.protectedPaths.map(judgedEntrySegments);
+  return fs.listedPaths().some((listed) => protectsOtherName(listed, realPath, judgedNames, judgedPaths, fs)) ? PROTECTED : undefined;
 };
 
 const newFolderRefusal = (segments: Segments, located: number, purpose: PathPurpose): BridgeError | undefined =>
