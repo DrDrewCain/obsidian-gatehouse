@@ -1,7 +1,15 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const DIST = 'dist';
+
+const ALLOWED_EXTERNALS = {
+  launcher: ['crypto', 'fs', 'fs/promises', 'net', 'os', 'path'],
+};
+
+const bareName = (specifier) => specifier.replace(/^node:/, '');
+
+const bundleName = (metaPath) => basename(metaPath, '.meta.json');
 
 const outsideSource = (inputPath) => !inputPath.startsWith('src/');
 
@@ -15,6 +23,25 @@ const metaFiles = async () => {
 const offendingInputs = async (metaPath) => {
   const meta = await readJson(metaPath);
   return Object.keys(meta.inputs).filter(outsideSource);
+};
+
+const externalImports = (meta) => {
+  const found = [];
+  for (const [file, entry] of [...Object.entries(meta.inputs), ...Object.entries(meta.outputs)]) {
+    for (const item of entry.imports) {
+      if (item.external === true) found.push({ file, module: item.path });
+    }
+  }
+  return found;
+};
+
+const unlistedImports = async (metaPath) => {
+  const allowed = ALLOWED_EXTERNALS[bundleName(metaPath)];
+  if (allowed === undefined) return [`${metaPath}: no import list for bundle ${bundleName(metaPath)}`];
+  const meta = await readJson(metaPath);
+  return externalImports(meta)
+    .filter(({ module }) => !allowed.includes(bareName(module)))
+    .map(({ file, module }) => `${metaPath}: ${file} imports ${module}, which is not on the list`);
 };
 
 const declaredDependencies = async () => {
@@ -31,6 +58,7 @@ const main = async () => {
       failures.push(`${metaPath}: bundled input outside src/: ${input}`);
     }
   }
+  for (const metaPath of metas) failures.push(...(await unlistedImports(metaPath)));
   for (const name of await declaredDependencies()) {
     failures.push(`package.json: dependencies must be empty, found ${name}`);
   }
