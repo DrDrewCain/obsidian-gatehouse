@@ -93,6 +93,7 @@ const DEFAULTS: PathPolicyConfig = {
 const RULES = {
   shape: { code: 'BAD_REQUEST', message: `The path must be a string of 1 to ${LIMITS.maxPathLength} characters.` },
   character: { code: 'BAD_REQUEST', message: 'The path must not hold a lone surrogate, a control character or a backslash.' },
+  noBreak: { code: 'BAD_REQUEST', message: 'The path must not hold a no-break space.' },
   relative: { code: 'BAD_REQUEST', message: 'The path must be relative to the vault.' },
   segment: { code: 'BAD_REQUEST', message: 'The path must not have an empty segment or a segment of . or ..' },
   segmentBytes: { code: 'BAD_REQUEST', message: `Every segment of the path must be at most ${LIMITS.maxSegmentBytes} bytes in UTF-8.` },
@@ -168,6 +169,7 @@ const expand = (row: Row): readonly Case[] =>
     })),
   );
 
+const EVERY_PURPOSE: readonly PathPurpose[] = ['read', 'write', 'create', 'folder'];
 const NEW_NAME_CHARACTERS: readonly string[] = ['*', '"', '<', '>', ':', '|', '?', '#', '^', '[', ']'];
 const DIRECTION_AND_SEPARATORS: readonly string[] = [
   0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x2028, 0x2029,
@@ -209,6 +211,17 @@ const ROWS: readonly Row[] = [
     purposes: ['read'],
     expected: refused('segmentBytes'),
   },
+  { inputs: ['Notes/a\u00a0b.md', 'Notes\u202f/a.md', '\u00a0.md', 'Notes/a.md\u00a0', 'Notes/a\u00a0'], purposes: EVERY_PURPOSE, expected: refused('noBreak') },
+  { inputs: ['Notes\\a\u00a0.md'], purposes: EVERY_PURPOSE, expected: refused('character') },
+  { inputs: ['/Notes/a\u00a0.md', '~/a\u00a0.md', 'Notes//a\u00a0.md', 'Notes/../a\u00a0.md'], purposes: EVERY_PURPOSE, expected: refused('noBreak') },
+  {
+    inputs: ['Private\u00a0Stuff/new.md', 'Private\u202fStuff/new.md'],
+    purposes: ['write', 'create'],
+    config: { protectedPaths: ['Private Stuff'] },
+    expected: refused('noBreak'),
+  },
+  { inputs: ['Agent\u00a0Rules.md'], purposes: ['create'], config: { protectedNames: ['Agent Rules.md'] }, expected: refused('noBreak') },
+  { inputs: ['Notes/a\u2009b.md', 'Notes/a\u3000b.md', 'Notes/a\u2007b.md', 'Notes/a b.md'], purposes: ['read'], expected: accepted() },
   { inputs: ['.obsidian/app.json', '.OBSIDIAN/app.json', '.git/config.md', 'Notes/.hidden.md', '.env.md'], purposes: ['read'], expected: refused('hidden') },
   { inputs: ['Config/app.md'], purposes: ['read'], config: { configDir: 'config' }, expected: refused('configDir') },
   { inputs: ['Notes/c/app.md'], purposes: ['read'], config: { configDir: 'config' }, expected: refused('configDir') },
@@ -690,6 +703,7 @@ describe('normalizeVaultPath', () => {
     { name: 'a path starting with /', input: '/Notes/a.md', rule: 'relative' },
     { name: 'a path with a .. segment', input: 'Notes/../a.md', rule: 'segment' },
     { name: 'a path holding a backslash', input: 'Notes\\a.md', rule: 'character' },
+    { name: 'a path holding a no-break space', input: 'Notes/a\u00a0b.md', rule: 'noBreak' },
     { name: 'a segment past 255 bytes after NFC', input: '\u0958'.repeat(84) + '.md', rule: 'segmentBytes' },
   ] as const)('refuses $name', ({ input, rule }) => {
     expect(normalizeVaultPath(input)).toStrictEqual(err(RULES[rule]));

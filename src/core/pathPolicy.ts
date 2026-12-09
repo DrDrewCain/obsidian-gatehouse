@@ -21,6 +21,7 @@ export const WRITE_EXTENSIONS: readonly string[] = ['md'];
 export const DEFAULT_PROTECTED_NAMES: readonly string[] = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'];
 
 const CONTROL_CHARACTER = /\p{Cc}/u;
+const NO_BREAK_SPACE = /[\u00a0\u202f]/u;
 const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 const NUSKHURI = /[\u2d00-\u2d2d]/gu;
 const NUSKHURI_TO_MKHEDRULI = 0x1c30;
@@ -32,6 +33,7 @@ const forbidden = (message: string): BridgeError => ({ code: 'FORBIDDEN_PATH', m
 
 const SHAPE = badRequest(`The path must be a string of 1 to ${LIMITS.maxPathLength} characters.`);
 const CHARACTER = badRequest('The path must not hold a lone surrogate, a control character or a backslash.');
+const NO_BREAK = badRequest('The path must not hold a no-break space.');
 const RELATIVE = badRequest('The path must be relative to the vault.');
 const SEGMENT = badRequest('The path must not have an empty segment or a segment of . or ..');
 const SEGMENT_BYTES = badRequest(`Every segment of the path must be at most ${LIMITS.maxSegmentBytes} bytes in UTF-8.`);
@@ -78,6 +80,7 @@ const equalsSegments = (path: Segments, entry: Segments): boolean => entry.lengt
 const formRefusal = (path: string): BridgeError | undefined => {
   if (path.length === 0 || path.length > LIMITS.maxPathLength) return SHAPE;
   if (!isWellFormed(path) || CONTROL_CHARACTER.test(path) || path.includes('\\')) return CHARACTER;
+  if (NO_BREAK_SPACE.test(path)) return NO_BREAK;
   const segments = path.split('/');
   if (path.startsWith('/') || segments[0] === '~') return RELATIVE;
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return SEGMENT;
