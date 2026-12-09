@@ -10,11 +10,12 @@
   "dependencies": {},
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "oxlint --type-aware --deny-warnings",
+    "lint": "oxlint -c .oxlintrc.json --type-aware --deny-warnings --disable-nested-config",
+    "check:source": "oxlint -c .oxlintrc.json --type-aware --disable-nested-config --format json src | node scripts/check-source.mjs",
     "test": "vitest run",
     "build": "node build.mjs",
     "check:bundles": "node scripts/check-bundles.mjs",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:bundles"
+    "check": "pnpm typecheck && pnpm lint && pnpm check:source && pnpm test && pnpm build && pnpm check:bundles"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
