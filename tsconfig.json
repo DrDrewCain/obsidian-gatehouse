@@ -16,7 +16,6 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "skipLibCheck": true,
     "noEmit": true
   },
   "include": ["src", "tests", "build.d.mts"]

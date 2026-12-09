@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "import"],
+  "categories": {"correctness": "error", "suspicious": "error"},
+  "ignorePatterns": ["dist/**", "main.js"],
+  "rules": {
+    "no-eval": "error",
+    "no-new-func": "error",
+    "typescript/no-implied-eval": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-type-assertions": ["error", {"assertionStyle": "never"}],
+    "typescript/no-floating-promises": "error",
+    "no-restricted-imports": ["error", {"paths": ["child_process", "node:child_process", "http", "node:http", "https", "node:https", "http2", "node:http2", "dgram", "node:dgram", "tls", "node:tls", "vm", "node:vm", "worker_threads", "node:worker_threads", "cluster", "node:cluster", "module", "node:module", "inspector", "node:inspector", "inspector/promises", "node:inspector/promises", "dns", "node:dns", "dns/promises", "node:dns/promises", "electron", {"name": "obsidian", "importNames": ["requestUrl", "request"], "message": "No network calls."}]}],
+    "no-restricted-globals": ["error", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"],
+    "no-restricted-properties": ["error", {"property": "innerHTML"}, {"property": "outerHTML"}, {"property": "insertAdjacentHTML"}, {"object": "document", "property": "write"}, {"property": "getBuiltinModule"}, {"property": "fetch"}, {"property": "XMLHttpRequest"}, {"property": "WebSocket"}, {"property": "EventSource"}, {"property": "sendBeacon"}],
+    "typescript/no-misused-promises": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/await-thenable": "error",
+    "typescript/no-require-imports": "error",
+    "import/no-dynamic-require": ["error", {"esmodule": true}]
+  },
+  "overrides": [
+    { "files": ["**/*.mjs"], "rules": {
+      "typescript/no-unsafe-argument": "off",
+      "typescript/no-unsafe-assignment": "off",
+      "typescript/no-unsafe-call": "off",
+      "typescript/no-unsafe-member-access": "off",
+      "typescript/no-unsafe-return": "off"
+    } }
+  ]
+}

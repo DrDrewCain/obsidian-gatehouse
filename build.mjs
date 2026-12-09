@@ -11,7 +11,7 @@ const buildTarget = async ({ entry, name }) => {
     bundle: true,
     format: 'cjs',
     platform: 'node',
-    target: 'node20',
+    target: 'node22',
     minify: false,
     sourcemap: false,
     metafile: true,

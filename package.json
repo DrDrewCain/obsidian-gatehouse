@@ -4,13 +4,13 @@
   "private": true,
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "packageManager": "pnpm@9.9.0",
   "dependencies": {},
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint .",
+    "lint": "oxlint --type-aware --deny-warnings",
     "test": "vitest run",
     "build": "node build.mjs",
     "check:bundles": "node scripts/check-bundles.mjs",
@@ -20,9 +20,9 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",
-    "eslint": "^10.16.0",
-    "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
 }
