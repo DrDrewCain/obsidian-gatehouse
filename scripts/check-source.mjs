@@ -24,12 +24,13 @@ const walk = async (directory) => {
   const files = [];
   const problems = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (SKIPPED_NAMES.includes(entry.name)) continue;
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       const inner = await walk(path);
       files.push(...inner.files);
       problems.push(...inner.problems);
+    } else if (entry.isFile() && SKIPPED_NAMES.includes(entry.name)) {
+      continue;
     } else if (entry.isFile() && entry.name.endsWith('.ts')) {
       files.push(path);
     } else {
