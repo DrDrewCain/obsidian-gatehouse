@@ -1,9 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createConnection, createServer } from 'node:net';
-import type { Server, Socket } from 'node:net';
+import { Socket, createConnection, createServer } from 'node:net';
+import type { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Duplex } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Handled } from '../../src/core/dispatcher';
 import type { Clock } from '../../src/core/ports';
 import { INTERNAL_MESSAGE, LIMITS } from '../../src/shared/protocol';
@@ -874,6 +875,41 @@ describe('connections', () => {
     expect(dispatcher.calls).toHaveLength(1);
     expect(log.entries()).toEqual([entry('Claude Code', 'notes.read', { ok: true })]);
   });
+});
+
+describe('after the socket is destroyed', () => {
+  const releaseWhenTheServerDestroys = (clientSocket: Socket, release: () => void): void => {
+    const spy = vi.spyOn(Socket.prototype, 'destroy').mockImplementation(function (this: Socket, error?: Error): Socket {
+      Duplex.prototype.destroy.call(this, error);
+      if (this !== clientSocket) release();
+      return this;
+    });
+    cleanups.push(() => spy.mockRestore());
+  };
+
+  const threeHeldThenGone = async (leave: (client: TestClient) => void): Promise<void> => {
+    const held = gate();
+    const { socketPath, dispatcher, log, clients } = await startBridge({
+      answer: (call, index) => (index === 0 ? held.opened.then(() => handled(ok({}))) : echo(call, index)),
+    });
+    const client = connect(socketPath);
+    await greet(client);
+    client.sendRaw([2, 3, 4].map((id) => lineOf(requestFrame(id))).join(''));
+    await dispatcher.until(1);
+    releaseWhenTheServerDestroys(client.socket, held.open);
+    leave(client);
+    await clients.until((latest) => latest?.length === 0, 'removal of the client');
+    await log.until(1);
+    await nextTurn();
+    expect(dispatcher.calls).toHaveLength(1);
+    expect(log.entries()).toEqual([entry('Claude Code', 'notes.read', { ok: true })]);
+  };
+
+  it('a held request let go in the turn in which the server destroys the socket of a client that ended its side starts nothing more', () =>
+    threeHeldThenGone((client) => client.socket.end()));
+
+  it('a held request let go in the turn in which the server destroys the socket of a client that destroyed its own starts nothing more', () =>
+    threeHeldThenGone((client) => client.socket.destroy()));
 });
 
 describe('replies', () => {

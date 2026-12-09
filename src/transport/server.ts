@@ -266,7 +266,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
       .catch(() => socket.destroy());
   };
 
-  const canStart = (): boolean => phase === 'open' && !busy && !blocked;
+  const canStart = (): boolean => phase === 'open' && !busy && !blocked && !socket.destroyed;
 
   const pump = (): void => {
     while (canStart()) {
