@@ -1,10 +1,15 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import type { Socket } from 'node:net';
 import { PassThrough, Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RELATIVE_VAULT_LINE, UNSUPPORTED_PLATFORM_LINE, USAGE_LINE, runLauncher } from '../../src/launcher/main';
 import type { LauncherIo } from '../../src/launcher/main';
 import { BRIDGE_UNAVAILABLE_TEXT } from '../../src/launcher/tools';
-import { LIMITS } from '../../src/shared/protocol';
+import { LIMITS, PROTOCOL_VERSION } from '../../src/shared/protocol';
+import { writeDescriptor } from '../../src/transport/descriptor';
+import { createFrameDecoder, encodeFrame } from '../../src/transport/frames';
+import { descriptorPathFor, runtimeDirIn, socketPathFor } from '../../src/transport/runtimeDir';
 
 const UID = typeof process.getuid === 'function' ? process.getuid() : -1;
 
@@ -239,5 +244,62 @@ describe('runLauncher starting', () => {
     const run = await runWith([`${message}\n`]);
     const [line] = outputLines(run.output);
     expect(resultOf(line)).toEqual({ content: [{ type: 'text', text: 'BAD_REQUEST: request.params: must be an object' }], isError: true });
+  });
+
+  it('names a client that sent no initialize mcp-client with the version 0 in the hello', async () => {
+    const home = emptyHome();
+    const runtimeDir = runtimeDirIn(home);
+    mkdirSync(runtimeDir, { mode: 0o700 });
+    chmodSync(runtimeDir, 0o700);
+    const key = 'a'.repeat(16);
+    const socketPath = socketPathFor(runtimeDir, key);
+    const token = 'b'.repeat(64);
+    const hellos: unknown[] = [];
+    const sockets: Socket[] = [];
+    const stub = createServer((socket) => {
+      sockets.push(socket);
+      const decoder = createFrameDecoder(LIMITS.maxFrameBytes);
+      socket.on('error', () => undefined);
+      socket.on('data', (chunk: Buffer) => {
+        const lines = decoder.push(chunk);
+        if (!lines.ok) return;
+        for (const line of lines.value) {
+          const frame: unknown = JSON.parse(line ?? 'null');
+          if (!isRecord(frame)) continue;
+          if (frame['method'] === 'hello') hellos.push(frame['params']);
+          const id = frame['id'];
+          if (typeof id !== 'number') continue;
+          socket.write(encodeFrame({ id, ok: true, result: {} }));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => {
+      stub.listen({ path: socketPath }, resolve);
+    });
+    chmodSync(socketPath, 0o600);
+    writeDescriptor(descriptorPathFor(runtimeDir, key), {
+      protocol: PROTOCOL_VERSION,
+      vaultKey: key,
+      vaultName: 'Vault',
+      vaultPath: '/vault',
+      socketPath,
+      token,
+      pid: 1,
+      startedAt: '2026-01-01T00:00:00.000Z',
+    });
+    const input = new PassThrough();
+    const stdout = collect();
+    const finished = runLauncher({ input, output: stdout.output, errorOutput: collect().output, argv: [], env: {}, homeDir: home, uid: UID });
+    input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'vault_info', arguments: {} } })}\n`);
+    input.end();
+    try {
+      expect(await finished).toBe(0);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => {
+        stub.close(() => resolve());
+      });
+    }
+    expect(hellos).toEqual([{ protocol: PROTOCOL_VERSION, token, client: { name: 'mcp-client', version: '0' } }]);
   });
 });
