@@ -1,14 +1,13 @@
 import { readdirSync, realpathSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import type { Socket } from 'node:net';
-import { isAbsolute } from 'node:path';
 import { ERROR_CODES, LIMITS, PROTOCOL_VERSION } from '../shared/protocol';
 import type { BridgeError, ClientInfo, ErrorCode, HelloParams, Method, ResponseFrame } from '../shared/protocol';
 import { err, ok } from '../shared/result';
 import type { Result } from '../shared/result';
 import { readDescriptor } from '../transport/descriptor';
 import { createFrameDecoder, encodeFrame } from '../transport/frames';
-import { checkRuntimeDir, descriptorPathFor, socketPathFor, vaultKeyFor } from '../transport/runtimeDir';
+import { checkOwnedSocket, checkRuntimeDir, checkSocketPath, descriptorPathFor, socketPathFor, vaultKeyFor } from '../transport/runtimeDir';
 import { BRIDGE_DROPPED_CHANGE_TEXT, BRIDGE_DROPPED_TEXT, BRIDGE_UNAVAILABLE_TEXT } from './tools';
 
 export type BridgeFailure = { readonly kind: 'unavailable'; readonly message: string } | { readonly kind: 'refused'; readonly error: BridgeError };
@@ -94,7 +93,7 @@ const requestLine = (id: number, method: string, params: unknown): string => enc
 const fitsInFrame = (line: string): boolean => Buffer.byteLength(line, 'utf8') - LINE_FEED_BYTES <= LIMITS.maxFrameBytes;
 
 const openConnection = (socketPath: string): Connection => {
-  const socket: Socket = createConnection(socketPath);
+  const socket: Socket = createConnection({ path: socketPath });
   const decoder = createFrameDecoder(LIMITS.maxFrameBytes);
   let open = true;
   let greeted = false;
@@ -238,7 +237,8 @@ const locate = (options: BridgeClientOptions): Result<Located, Unavailable> => {
   const socketPath = socketPathFor(options.runtimeDir, key.value);
   const { vaultKey, protocol, token } = descriptor.value;
   if (vaultKey !== key.value || protocol !== PROTOCOL_VERSION) return err(UNAVAILABLE);
-  if (descriptor.value.socketPath !== socketPath || !isAbsolute(socketPath)) return err(UNAVAILABLE);
+  if (descriptor.value.socketPath !== socketPath || !checkSocketPath(socketPath).ok) return err(UNAVAILABLE);
+  if (!checkOwnedSocket(socketPath, options.uid).ok) return err(UNAVAILABLE);
   return ok({ socketPath, token });
 };
 

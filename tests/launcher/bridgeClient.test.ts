@@ -273,6 +273,7 @@ const startStub = async (socketPath: string, react: (reaction: Reaction) => void
     WAIT_MS,
     'stub server listening',
   );
+  chmodSync(socketPath, 0o600);
   cleanups.push(async () => {
     for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => {
@@ -325,6 +326,15 @@ const countingWorld = async () => {
   const world = makeWorld();
   const stub = await startStub(socketPathFor(world.runtimeDir, world.key), () => undefined);
   return { world, stub };
+};
+
+const makeWorldWithHomeLength = (homeBytes: number): World => {
+  const base = makeHome();
+  const home = join(base, 'x'.repeat(homeBytes - base.length - 1));
+  mkdirSync(home);
+  const runtimeDir = makeRuntimeDir(home);
+  const vault = makeVault(home, 'vault');
+  return { home, runtimeDir, vault, key: keyOfVault(vault) };
 };
 
 const letters = (count: number): string => 'a'.repeat(count);
@@ -396,6 +406,44 @@ describe('createBridgeClient finding the bridge', () => {
   it('answers unavailable for a descriptor whose protocol is 2, and attempts no connection', async () => {
     const { world, stub } = await countingWorld();
     publish(world.runtimeDir, world.key, STUB_TOKEN, { protocol: 2 });
+    expectUnavailable(await settled(makeClient(world).call('vault.info', {})), BRIDGE_UNAVAILABLE_TEXT);
+    expect(stub.connections()).toBe(0);
+  });
+
+  it('answers unavailable for a socket path of 101 bytes, and attempts no connection', async () => {
+    const world = makeWorldWithHomeLength(59);
+    const socketPath = socketPathFor(world.runtimeDir, world.key);
+    expect(Buffer.byteLength(socketPath)).toBe(101);
+    const stub = await startStub(socketPath);
+    publish(world.runtimeDir, world.key, STUB_TOKEN);
+    expectUnavailable(await settled(makeClient(world).call('vault.info', {})), BRIDGE_UNAVAILABLE_TEXT);
+    expect(stub.connections()).toBe(0);
+  });
+
+  it('connects to a socket path of 100 bytes', async () => {
+    const world = makeWorldWithHomeLength(58);
+    const socketPath = socketPathFor(world.runtimeDir, world.key);
+    expect(Buffer.byteLength(socketPath)).toBe(100);
+    const stub = await startStub(socketPath);
+    publish(world.runtimeDir, world.key, STUB_TOKEN);
+    expect(await settled(makeClient(world).call('vault.info', {}))).toEqual({ ok: true, value: { echo: 'vault.info' } });
+    expect(stub.hellos()).toHaveLength(1);
+  });
+
+  it('answers unavailable for a symbolic link at the socket path that leads to a stub elsewhere, and attempts no connection', async () => {
+    const world = makeWorld();
+    const elsewhere = makeHome();
+    const stub = await startStub(join(elsewhere, 't.sock'));
+    symlinkSync(join(elsewhere, 't.sock'), socketPathFor(world.runtimeDir, world.key));
+    publish(world.runtimeDir, world.key, STUB_TOKEN);
+    expectUnavailable(await settled(makeClient(world).call('vault.info', {})), BRIDGE_UNAVAILABLE_TEXT);
+    expect(stub.connections()).toBe(0);
+  });
+
+  it('answers unavailable for a socket at the socket path with mode 0666, and attempts no connection', async () => {
+    const { world, stub } = await countingWorld();
+    chmodSync(socketPathFor(world.runtimeDir, world.key), 0o666);
+    publish(world.runtimeDir, world.key, STUB_TOKEN);
     expectUnavailable(await settled(makeClient(world).call('vault.info', {})), BRIDGE_UNAVAILABLE_TEXT);
     expect(stub.connections()).toBe(0);
   });
