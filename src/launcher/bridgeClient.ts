@@ -271,10 +271,17 @@ const helloParams = (token: string, client: ClientInfo): HelloParams => ({
 
 const refused = (error: BridgeError): Result<never, BridgeFailure> => err({ kind: 'refused', error });
 
+const fitsWhenWritten = (method: CallMethod, params: unknown): boolean => {
+  try {
+    return fitsInFrame(requestLine(SMALLEST_ID, method, params));
+  } catch {
+    return false;
+  }
+};
+
 const localRefusal = (params: unknown, method: CallMethod): Result<never, BridgeFailure> | undefined => {
   if (!isRecord(params)) return refused({ code: 'BAD_REQUEST', message: NOT_AN_OBJECT_MESSAGE });
-  if (!fitsInFrame(requestLine(SMALLEST_ID, method, params))) return refused({ code: 'TOO_LARGE', message: TOO_LARGE_MESSAGE });
-  return undefined;
+  return fitsWhenWritten(method, params) ? undefined : refused({ code: 'TOO_LARGE', message: TOO_LARGE_MESSAGE });
 };
 
 const lostFailure = (method: CallMethod): Unavailable => (CHANGING_METHODS.includes(method) ? DROPPED_CHANGE : DROPPED);

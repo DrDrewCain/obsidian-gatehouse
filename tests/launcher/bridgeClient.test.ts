@@ -977,6 +977,22 @@ describe('createBridgeClient refusing before it writes', () => {
     });
   }
 
+  it('refuses params nested 20,000 deep with TOO_LARGE without throwing, sends nothing, and answers the next call', async () => {
+    const { world, stub } = await stubWorld();
+    let nested: Record<string, unknown> = {};
+    for (let depth = 0; depth < 20000; depth += 1) nested = { a: nested };
+    const client = makeClient(world);
+    let pending: Promise<CallResult> | undefined;
+    expect(() => {
+      pending = client.call('notes.append', nested);
+    }).not.toThrow();
+    if (pending === undefined) throw new Error('call did not return');
+    expectRefused(await settled(pending), refusal('TOO_LARGE', TOO_LARGE_TEXT));
+    expect(stub.connections()).toBe(0);
+    expect(await settled(client.call('vault.info', {}))).toEqual({ ok: true, value: { echo: 'vault.info' } });
+    expect(stub.hellos()).toHaveLength(1);
+  });
+
   it('refuses a request of the wrong shape locally also when no bridge is running', async () => {
     const world = makeWorld();
     expectRefused(await settled(makeClient(world).call('notes.read', 'text')), refusal('BAD_REQUEST', NOT_AN_OBJECT_TEXT));
