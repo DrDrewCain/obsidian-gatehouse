@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import type { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   RUNTIME_DIR_NAME,
   checkOwnedFile,
+  checkOwnedSocket,
   checkRuntimeDir,
+  checkSocketPath,
   descriptorPathFor,
   ensureRuntimeDir,
   launcherPathFor,
@@ -188,6 +192,98 @@ describe('checkOwnedFile', () => {
   it('refuses a file owned by another user', () => {
     const file = fileWithMode('f.json', 0o600);
     expect(checkOwnedFile(file, currentUid() + 1).ok).toBe(false);
+  });
+});
+
+describe('checkSocketPath', () => {
+  it('passes an absolute path of 100 bytes', () => {
+    const path = `/${'a'.repeat(99)}`;
+    expect(Buffer.byteLength(path)).toBe(100);
+    expect(checkSocketPath(path)).toEqual({ ok: true, value: true });
+  });
+
+  it('refuses a path of 101 bytes and names both numbers', () => {
+    const path = `/${'a'.repeat(100)}`;
+    expect(checkSocketPath(path)).toEqual({ ok: false, error: 'The socket path is too long: 101 bytes, at most 100.' });
+  });
+
+  it('counts bytes and not characters', () => {
+    const multi = `/${'\u00e9'.repeat(51)}`;
+    expect(Buffer.byteLength(multi)).toBe(103);
+    expect(checkSocketPath(multi)).toEqual({ ok: false, error: 'The socket path is too long: 103 bytes, at most 100.' });
+    const mixed = `/${'a'.repeat(88)}${'\u00e9'.repeat(7)}`;
+    expect(mixed.length).toBe(96);
+    expect(Buffer.byteLength(mixed)).toBe(103);
+    expect(checkSocketPath(mixed).ok).toBe(false);
+  });
+
+  it('refuses a path of 90 characters and 102 bytes', () => {
+    const path = `/${'a'.repeat(77)}${'\u00e9'.repeat(12)}`;
+    expect(path.length).toBe(90);
+    expect(Buffer.byteLength(path)).toBe(102);
+    expect(checkSocketPath(path)).toEqual({ ok: false, error: 'The socket path is too long: 102 bytes, at most 100.' });
+  });
+
+  it('refuses a relative path', () => {
+    expect(checkSocketPath('rt/a.sock')).toEqual({ ok: false, error: 'The socket path must be an absolute path.' });
+  });
+});
+
+describe('checkOwnedSocket', () => {
+  const servers: Server[] = [];
+
+  afterEach(async () => {
+    for (const server of servers.splice(0)) {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
+  });
+
+  const listeningSocket = async (name: string, mode: number): Promise<string> => {
+    const path = join(base, name);
+    const server = createServer();
+    servers.push(server);
+    await new Promise<void>((resolve) => {
+      server.listen({ path }, resolve);
+    });
+    chmodSync(path, mode);
+    return path;
+  };
+
+  it('passes a listening socket of mode 0600 that the user owns', async () => {
+    const path = await listeningSocket('s.sock', 0o600);
+    expect(checkOwnedSocket(path, currentUid())).toEqual({ ok: true, value: true });
+  });
+
+  it('refuses the same socket with mode 0660 and with mode 0606', async () => {
+    const group = await listeningSocket('g.sock', 0o660);
+    const others = await listeningSocket('o.sock', 0o606);
+    const sentence = `${group} must give no permission to group or others.`;
+    expect(checkOwnedSocket(group, currentUid())).toEqual({ ok: false, error: sentence });
+    expect(checkOwnedSocket(others, currentUid())).toEqual({ ok: false, error: `${others} must give no permission to group or others.` });
+  });
+
+  it('refuses a socket checked against another user id', async () => {
+    const path = await listeningSocket('s.sock', 0o600);
+    expect(checkOwnedSocket(path, currentUid() + 1)).toEqual({ ok: false, error: `${path} is not owned by the current user.` });
+  });
+
+  it('refuses a path where nothing is', () => {
+    const path = join(base, 'none.sock');
+    expect(checkOwnedSocket(path, currentUid())).toEqual({ ok: false, error: `${path} does not exist.` });
+  });
+
+  it('refuses a symbolic link to a good socket', async () => {
+    const target = await listeningSocket('real.sock', 0o600);
+    const link = join(base, 'link.sock');
+    symlinkSync(target, link);
+    expect(checkOwnedSocket(link, currentUid())).toEqual({ ok: false, error: `${link} is a symbolic link, not a socket.` });
+  });
+
+  it('refuses a regular file', () => {
+    const file = fileWithMode('f.sock', 0o600);
+    expect(checkOwnedSocket(file, currentUid())).toEqual({ ok: false, error: `${file} is not a socket.` });
   });
 });
 

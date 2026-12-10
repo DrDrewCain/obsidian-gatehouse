@@ -2,7 +2,6 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
-import { isAbsolute } from 'node:path';
 import type { Dispatcher, Handled } from '../core/dispatcher';
 import type { Clock } from '../core/ports';
 import { isMethod, parseHello, parseRequestFrame } from '../core/schemas';
@@ -14,6 +13,7 @@ import type { ActivityEntry, ActivityLog } from './activityLog';
 import { UNKNOWN_CLIENT, cleanClientName } from './clientName';
 import { createFrameDecoder, encodeFrame } from './frames';
 import { createTokenBucket } from './rateLimit';
+import { checkSocketPath } from './runtimeDir';
 
 export type ServerLimits = { readonly maxFrameBytes: number; readonly maxConnections: number; readonly helloTimeoutMs: number; readonly maxQueuedRequests: number; readonly rateCapacity: number; readonly rateRefillPerSecond: number; readonly staleSocketProbeMs: number };
 
@@ -416,13 +416,6 @@ const restrictSocket = async (server: Server, socketPath: string): Promise<Resul
     await closeServer(server);
     return err(`The mode of ${socketPath} cannot be set.`);
   }
-};
-
-const checkSocketPath = (socketPath: string): Result<true, string> => {
-  if (!isAbsolute(socketPath)) return err('The socket path must be an absolute path.');
-  const bytes = Buffer.byteLength(socketPath, 'utf8');
-  if (bytes <= LIMITS.socketPathMaxBytes) return ok(true);
-  return err(`The socket path is too long: ${bytes} bytes, at most ${LIMITS.socketPathMaxBytes}.`);
 };
 
 export const createBridgeServer = (options: BridgeServerOptions): BridgeServer => {
