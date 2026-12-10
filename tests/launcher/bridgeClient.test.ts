@@ -614,6 +614,22 @@ describe('createBridgeClient speaking to a running bridge', () => {
     }
   });
 
+  it('answers unavailable with the plain text for a request that could not be written, also for a change', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const { world, stub } = await stubWorld((reaction) => {
+        answerAll(reaction);
+        if (reaction.frame.method !== 'hello') reaction.socket.destroy();
+      });
+      const client = makeClient(world);
+      const first = client.call('vault.info', {});
+      const second = client.call('notes.append', { path: 'a.md', content: 'x' });
+      expect(await settled(first)).toEqual({ ok: true, value: { echo: 'vault.info' } });
+      expectUnavailable(await settled(second), BRIDGE_UNAVAILABLE_TEXT);
+      expect(stub.hellos()).toHaveLength(1);
+      expect(stub.requests()).toHaveLength(1);
+    }
+  });
+
   it('shares one connection and one hello among five calls started together, and the dispatcher sees them in order', async () => {
     const world = makeWorld();
     const bridge = await startBridge(world);

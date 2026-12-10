@@ -17,7 +17,7 @@ export type BridgeClient = { readonly call: (method: Exclude<Method, 'hello'>, p
 type CallMethod = Exclude<Method, 'hello'>;
 type Unavailable = Extract<BridgeFailure, { readonly kind: 'unavailable' }>;
 type Located = { readonly socketPath: string; readonly token: string };
-type Reply = { readonly kind: 'frame'; readonly frame: ResponseFrame } | { readonly kind: 'lost' } | { readonly kind: 'too-large' };
+type Reply = { readonly kind: 'frame'; readonly frame: ResponseFrame } | { readonly kind: 'lost' } | { readonly kind: 'unsent' } | { readonly kind: 'too-large' };
 type Waiting = { readonly id: number; readonly resolve: (reply: Reply) => void };
 type Connection = {
   readonly isOpen: () => boolean;
@@ -114,6 +114,15 @@ const openConnection = (socketPath: string): Connection => {
     pending?.resolve({ kind: 'lost' });
   };
 
+  const abandon = (id: number): void => {
+    const pending = waiting;
+    if (pending !== null && pending.id === id) {
+      waiting = null;
+      pending.resolve({ kind: 'unsent' });
+    }
+    lose();
+  };
+
   const deliver = (pending: Waiting, frame: ResponseFrame): void => {
     waiting = null;
     pending.resolve({ kind: 'frame', frame });
@@ -160,7 +169,8 @@ const openConnection = (socketPath: string): Connection => {
     return new Promise<Reply>((resolve) => {
       waiting = { id, resolve };
       socket.write(line, (error) => {
-        if (error !== null && error !== undefined) lose();
+        if (error === null || error === undefined) return;
+        abandon(id);
       });
     });
   };
@@ -270,6 +280,7 @@ const localRefusal = (params: unknown, method: CallMethod): Result<never, Bridge
 const lostFailure = (method: CallMethod): Unavailable => (CHANGING_METHODS.includes(method) ? DROPPED_CHANGE : DROPPED);
 
 const replyResult = (reply: Reply, method: CallMethod): Result<unknown, BridgeFailure> => {
+  if (reply.kind === 'unsent') return err(UNAVAILABLE);
   if (reply.kind === 'lost') return err(lostFailure(method));
   if (reply.kind === 'too-large') return refused({ code: 'TOO_LARGE', message: TOO_LARGE_MESSAGE });
   return reply.frame.ok ? ok(reply.frame.result) : refused(reply.frame.error);
