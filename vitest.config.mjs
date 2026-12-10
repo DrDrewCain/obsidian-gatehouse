@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -6,5 +7,6 @@ export default defineConfig({
     environment: 'node',
     testTimeout: 30000,
     hookTimeout: 30000,
+    alias: [{ find: /^obsidian$/u, replacement: fileURLToPath(new URL('./tests/fakes/obsidian.ts', import.meta.url)) }],
   },
 });
