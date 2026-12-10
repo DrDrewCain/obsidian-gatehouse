@@ -23,7 +23,7 @@ type Connection = {
   readonly isOpen: () => boolean;
   readonly connected: Promise<boolean>;
   readonly greeted: () => void;
-  readonly send: (method: string, params: unknown) => Promise<Reply>;
+  readonly send: (method: string, params: unknown, limitMs: number | null) => Promise<Reply>;
   readonly destroy: () => void;
 };
 
@@ -92,21 +92,29 @@ const requestLine = (id: number, method: string, params: unknown): string => enc
 
 const fitsInFrame = (line: string): boolean => Buffer.byteLength(line, 'utf8') - LINE_FEED_BYTES <= LIMITS.maxFrameBytes;
 
-const openConnection = (socketPath: string): Connection => {
+const openConnection = (socketPath: string, helloLimitMs: number): Connection => {
   const socket: Socket = createConnection({ path: socketPath });
   const decoder = createFrameDecoder(LIMITS.maxFrameBytes);
   let open = true;
   let greeted = false;
   let issued = 0;
   let waiting: Waiting | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   let settleConnected: (connected: boolean) => void = () => undefined;
   const connected = new Promise<boolean>((resolve) => {
     settleConnected = resolve;
   });
 
+  const stopTimer = (): void => {
+    if (timer === null) return;
+    clearTimeout(timer);
+    timer = null;
+  };
+
   const lose = (): void => {
     if (!open) return;
     open = false;
+    stopTimer();
     settleConnected(false);
     const pending = waiting;
     waiting = null;
@@ -123,7 +131,13 @@ const openConnection = (socketPath: string): Connection => {
     lose();
   };
 
+  const startTimer = (limitMs: number): void => {
+    stopTimer();
+    timer = setTimeout(lose, limitMs);
+  };
+
   const deliver = (pending: Waiting, frame: ResponseFrame): void => {
+    stopTimer();
     waiting = null;
     pending.resolve({ kind: 'frame', frame });
   };
@@ -160,7 +174,7 @@ const openConnection = (socketPath: string): Connection => {
     }
   };
 
-  const send = (method: string, params: unknown): Promise<Reply> => {
+  const send = (method: string, params: unknown, limitMs: number | null): Promise<Reply> => {
     if (!open) return Promise.resolve({ kind: 'lost' });
     const id = issued + FIRST_ID;
     const line = requestLine(id, method, params);
@@ -172,9 +186,11 @@ const openConnection = (socketPath: string): Connection => {
         if (error === null || error === undefined) return;
         abandon(id);
       });
+      if (limitMs !== null) startTimer(limitMs);
     });
   };
 
+  startTimer(helloLimitMs);
   socket.on('connect', () => settleConnected(true));
   socket.on('data', handleChunk);
   socket.on('error', lose);
@@ -294,7 +310,7 @@ const replyResult = (reply: Reply, method: CallMethod): Result<unknown, BridgeFa
 };
 
 const greet = async (connection: Connection, located: Located, client: ClientInfo): Promise<Result<Connection, BridgeFailure>> => {
-  const reply = await connection.send(HELLO, helloParams(located.token, client));
+  const reply = await connection.send(HELLO, helloParams(located.token, client), null);
   if (reply.kind !== 'frame') {
     connection.destroy();
     return err(UNAVAILABLE);
@@ -314,7 +330,7 @@ export const createBridgeClient = (options: BridgeClientOptions): BridgeClient =
   const establish = async (): Promise<Result<Connection, BridgeFailure>> => {
     const located = locate(options);
     if (!located.ok) return located;
-    const connection = openConnection(located.value.socketPath);
+    const connection = openConnection(located.value.socketPath, LIMITS.clientHelloTimeoutMs);
     current = connection;
     if (!(await connection.connected)) {
       connection.destroy();
@@ -332,7 +348,7 @@ export const createBridgeClient = (options: BridgeClientOptions): BridgeClient =
     const connection = await acquire();
     if (!connection.ok) return connection;
     if (!connection.value.isOpen()) return err(UNAVAILABLE);
-    return replyResult(await connection.value.send(method, params), method);
+    return replyResult(await connection.value.send(method, params, LIMITS.clientReplyTimeoutMs), method);
   };
 
   const call = (method: CallMethod, params: unknown): Promise<Result<unknown, BridgeFailure>> => {

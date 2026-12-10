@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSyn
 import { createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Handled } from '../../src/core/dispatcher';
 import { createBridgeClient } from '../../src/launcher/bridgeClient';
 import type { BridgeClient, BridgeFailure } from '../../src/launcher/bridgeClient';
@@ -996,6 +996,129 @@ describe('createBridgeClient refusing before it writes', () => {
   it('refuses a request of the wrong shape locally also when no bridge is running', async () => {
     const world = makeWorld();
     expectRefused(await settled(makeClient(world).call('notes.read', 'text')), refusal('BAD_REQUEST', NOT_AN_OBJECT_TEXT));
+  });
+});
+
+describe('createBridgeClient waiting', () => {
+  const HELLO_LIMIT = LIMITS.clientHelloTimeoutMs;
+  const REPLY_LIMIT = LIMITS.clientReplyTimeoutMs;
+
+  const useFakeTimers = (): void => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    cleanups.push(() => {
+      vi.useRealTimers();
+    });
+  };
+
+  const track = (promise: Promise<CallResult>) => {
+    const state: { result: CallResult | undefined } = { result: undefined };
+    const finished = promise.then((result) => {
+      state.result = result;
+    });
+    return { state, finished };
+  };
+
+  const realTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+  const silentAfter = (answered: number) => (reaction: Reaction) => {
+    if (reaction.frame.method === 'hello' && answered > 0) answerAll(reaction);
+  };
+
+  const resultOf = (state: { readonly result: CallResult | undefined }): CallResult => {
+    if (state.result === undefined) throw new Error('the call is still waiting');
+    return state.result;
+  };
+
+  it('answers unavailable once 10,000 ms have passed without an answer to hello, and not before', async () => {
+    useFakeTimers();
+    const { world, stub } = await stubWorld(silentAfter(0));
+    const { state, finished } = track(makeClient(world).call('vault.info', {}));
+    await stub.untilReceived(1);
+    await vi.advanceTimersByTimeAsync(HELLO_LIMIT - 1);
+    expect(state.result).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await realTurn();
+    expectUnavailable(resultOf(state), BRIDGE_UNAVAILABLE_TEXT);
+    await finished;
+    await stub.untilHalfClosed(0);
+    expect(stub.received()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  const unansweredRequest = async (method: CallMethod, expected: string): Promise<void> => {
+    useFakeTimers();
+    const { world, stub } = await stubWorld(silentAfter(1));
+    const { state, finished } = track(makeClient(world).call(method, { path: 'a.md', content: 'x' }));
+    await stub.untilReceived(2);
+    await vi.advanceTimersByTimeAsync(REPLY_LIMIT - 1);
+    expect(state.result).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await realTurn();
+    expectUnavailable(resultOf(state), expected);
+    await finished;
+    expect(stub.requests()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  };
+
+  it('answers the dropped text once 60,000 ms have passed without a reply to a notes.read, and not before', async () => {
+    await unansweredRequest('notes.read', BRIDGE_DROPPED_TEXT);
+  });
+
+  it('answers the dropped text for a change once 60,000 ms have passed without a reply to a notes.append, and not before', async () => {
+    await unansweredRequest('notes.append', BRIDGE_DROPPED_CHANGE_TEXT);
+  });
+
+  it('sends a call that waited behind on a new connection once the limit has passed', async () => {
+    useFakeTimers();
+    const { world, stub } = await stubWorld((reaction) => {
+      if (reaction.frame.method === 'hello' || reaction.connection > 0) answerAll(reaction);
+    });
+    const client = makeClient(world);
+    const first = track(client.call('notes.read', { path: 'a.md' }));
+    const second = track(client.call('vault.info', {}));
+    await stub.untilReceived(2);
+    await vi.advanceTimersByTimeAsync(REPLY_LIMIT);
+    await first.finished;
+    await second.finished;
+    expectUnavailable(resultOf(first.state), BRIDGE_DROPPED_TEXT);
+    expect(resultOf(second.state)).toEqual({ ok: true, value: { echo: 'vault.info' } });
+    expect(stub.hellos()).toHaveLength(2);
+    expect(stub.requests().filter((entry) => entry.frame.method === 'vault.info')).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves no timer after a call was answered', async () => {
+    useFakeTimers();
+    const { world } = await stubWorld();
+    const { state, finished } = track(makeClient(world).call('vault.info', {}));
+    await finished;
+    expect(resultOf(state)).toEqual({ ok: true, value: { echo: 'vault.info' } });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves no timer after the connection was lost with a call waiting', async () => {
+    useFakeTimers();
+    const { world } = await stubWorld((reaction) => {
+      if (reaction.frame.method === 'hello') answerAll(reaction);
+      else reaction.socket.destroy();
+    });
+    const { state, finished } = track(makeClient(world).call('notes.read', { path: 'a.md' }));
+    await finished;
+    expectUnavailable(resultOf(state), BRIDGE_DROPPED_TEXT);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves no timer after close() with a call waiting', async () => {
+    useFakeTimers();
+    const { world, stub } = await stubWorld(silentAfter(1));
+    const client = makeClient(world);
+    const { state, finished } = track(client.call('notes.read', { path: 'a.md' }));
+    await stub.untilReceived(2);
+    expect(vi.getTimerCount()).toBe(1);
+    client.close();
+    await finished;
+    expectUnavailable(resultOf(state), BRIDGE_DROPPED_TEXT);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
