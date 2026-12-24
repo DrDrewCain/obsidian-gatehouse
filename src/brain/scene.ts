@@ -427,20 +427,21 @@ export const createScene = ({ canvas, stage, still: startStill, onPick, onFault 
     rig.fit(settledRadius, middle, width / height);
   };
 
+  const easeLook = (values: Float32Array, slot: number, goal: number, seconds: number): void => {
+    const value = values[slot] ?? 0;
+    if (value === goal) return;
+    const next = approach(value, goal, EASE_RATE, seconds);
+    values[slot] = Math.abs(next - goal) < EASE_NEAR ? goal : next;
+    looksEasing = true;
+  };
+
   const easeLooks = (seconds: number): void => {
     if (!looksEasing) return;
-    const { graph, looks, lookGoals, states, textures } = store;
+    const { graph, count, looks, lookGoals, states, textures } = store;
     looksEasing = false;
-    const ease = (values: Float32Array, slot: number, goal: number): void => {
-      const value = values[slot] ?? 0;
-      if (value === goal) return;
-      const next = approach(value, goal, EASE_RATE, seconds);
-      values[slot] = Math.abs(next - goal) < EASE_NEAR ? goal : next;
-      looksEasing = true;
-    };
-    for (const [node, { kind }] of graph.nodes.entries()) {
-      for (let slot = node * 4; slot < node * 4 + 4; slot += 1) ease(looks, slot, lookGoals[slot] ?? 0);
-      ease(states, node * 4 + 3, kind === 'lesson' ? 1 : 0);
+    for (let node = 0; node < count; node += 1) {
+      for (let slot = node * 4; slot < node * 4 + 4; slot += 1) easeLook(looks, slot, lookGoals[slot] ?? 0, seconds);
+      easeLook(states, node * 4 + 3, graph.nodes[node]?.kind === 'lesson' ? 1 : 0, seconds);
     }
     textures[3].needsUpdate = true;
   };
