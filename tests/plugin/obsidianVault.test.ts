@@ -1,5 +1,6 @@
 import { App } from 'obsidian';
 import { describe, expect, it } from 'vitest';
+import { createDispatcher } from '../../src/core/dispatcher';
 import type { RealLocation, RealPathPort, VaultPort } from '../../src/core/ports';
 import { createObsidianVault } from '../../src/plugin/obsidianVault';
 import type { BridgeError } from '../../src/shared/protocol';
@@ -622,11 +623,64 @@ describe('createObsidianVault: trash', () => {
     expect(controls.paths()).toStrictEqual(['Notes', 'Notes/a.md']);
   });
 
-  it('rejects when the file manager did not remove the note', async () => {
+  it.each(['true', 'nothing'] as const)('is done when the call resolves to %s and the note is gone', async (answer) => {
     const { controls, vault } = setUp();
-    controls.answerTrash(false);
+    controls.answerTrash(answer);
+    await expect(vault.trash('Notes/b.md')).resolves.toBeUndefined();
+    expect(controls.paths()).toStrictEqual(['Notes', 'Notes/a.md']);
+  });
+
+  it('rejects when the call resolves to false', async () => {
+    const { controls, vault } = setUp();
+    controls.answerTrash('false');
     await expectThrows('trash', vault, 'Notes/b.md', 'notRemoved');
     expect(controls.paths()).toStrictEqual(['Notes', 'Notes/a.md', 'Notes/b.md']);
+  });
+
+  it('rejects when the call resolves and the note is still there', async () => {
+    const { controls, vault } = setUp();
+    controls.answerTrash('kept');
+    await expectThrows('trash', vault, 'Notes/b.md', 'notRemoved');
+  });
+
+  it('is done when the file has left the disk and the app still lists it', async () => {
+    const { controls, vault } = setUp(portAnswering(new Map<string, RealLocation>([['/vault/Notes/b.md', ABSENT]])));
+    controls.answerTrash('kept');
+    await expect(vault.trash('Notes/b.md')).resolves.toBeUndefined();
+  });
+
+  it('rejects when the call rejects', async () => {
+    const { controls, vault } = setUp();
+    controls.answerTrash('rejects');
+    await expect(vault.trash('Notes/b.md')).rejects.toThrow(new Error('The stand-in could not move the file.'));
+  });
+
+  it('lets an undo of a created note succeed, and be recorded as undone, when the call resolves to nothing', async () => {
+    const app = new App();
+    const controls = controlsOf(app);
+    controls.answerTrash('nothing');
+    const fs: RealPathPort = {
+      vaultRoot: BASE,
+      locate: (absolute) => (absolute === BASE || controls.paths().includes(absolute.slice(BASE.length + 1)) ? real(absolute) : ABSENT),
+      listedPaths: () => [],
+    };
+    const dispatcher = createDispatcher({
+      vault: createObsidianVault(app, fs),
+      fs,
+      clock: { now: () => 0 },
+      policy: () => ({ configDir: '.obsidian', protectedNames: [], protectedPaths: [], readableLinkedFolders: [] }),
+      lessonsFolder: () => 'Lessons',
+      level: () => 'edit',
+      pluginVersion: '0.1.0',
+      newId: () => '000000000001',
+      onEvent: () => undefined,
+    });
+    const created = await dispatcher.handle({ name: 'agent', session: 'aaaaaaaaaaaa' }, 'notes.create', { path: 'Notes/new.md', content: 'new' });
+    expect(created).toMatchObject({ outcome: { ok: true }, changeId: '000000000001' });
+    expect(controls.paths()).toContain('Notes/new.md');
+    await expect(dispatcher.undo('000000000001')).resolves.toStrictEqual(ok({ id: '000000000001', path: 'Notes/new.md', restored: 'trashed' }));
+    expect(controls.paths()).not.toContain('Notes/new.md');
+    expect(dispatcher.changes(5)).toMatchObject([{ path: 'Notes/new.md', undone: true }]);
   });
 
   it('rejects on a folder and trashes nothing', async () => {

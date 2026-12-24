@@ -92,6 +92,9 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     throw new Error(NO_NOTE);
   };
 
+  const isStillThere = (path: string): boolean =>
+    app.vault.getAbstractFileByPath(path) !== null && fs.locate(diskAdapter().getFullPath(path)).kind !== 'absent';
+
   const viewsShowing = (file: TFile): readonly MarkdownView[] => {
     const views: MarkdownView[] = [];
     app.workspace.iterateAllLeaves((leaf) => {
@@ -145,8 +148,8 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
       return { before, after: await app.vault.read(file) };
     },
     trash: async (path) => {
-      const removed = await app.fileManager.trashFile(noteAt(path));
-      if (!removed) throw new Error(NOT_REMOVED);
+      const answer: unknown = await app.fileManager.trashFile(noteAt(path));
+      if (answer === false || isStillThere(path)) throw new Error(NOT_REMOVED);
     },
     open: async (path, heading) => {
       const file = noteAt(path);

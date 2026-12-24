@@ -2,6 +2,8 @@ import { FakeDocument, FakeElement } from './dom';
 
 export type Call = { readonly method: string; readonly path: string | null; readonly detail: string | null };
 
+type TrashAnswer = 'true' | 'nothing' | 'false' | 'kept' | 'rejects';
+
 export type AppControls = {
   readonly addNote: (path: string, content: string, mtime?: number) => void;
   readonly addFolder: (path: string) => void;
@@ -10,7 +12,7 @@ export type AppControls = {
   readonly answerLookup: (asked: string, answeredPath: string) => void;
   readonly showInView: (path: string, typed: string | null) => void;
   readonly failProcess: (error: Error) => void;
-  readonly answerTrash: (removed: boolean) => void;
+  readonly answerTrash: (answer: TrashAnswer) => void;
   readonly useAdapterOtherThanDisk: () => void;
   readonly removeNote: (path: string) => void;
   readonly renameNote: (from: string, to: string) => void;
@@ -47,7 +49,7 @@ type Store = {
   readonly leaves: WorkspaceLeaf[];
   basePath: string;
   processFailure: Error | null;
-  trashRemoves: boolean;
+  trashAnswer: TrashAnswer;
   clock: number;
   data: unknown;
   dataHeld: Promise<void>;
@@ -386,11 +388,14 @@ export class FileManager {
     rewrite(this.#store, file, joinFrontMatter(properties, body));
   }
 
-  async trashFile(file: TAbstractFile): Promise<boolean> {
+  async trashFile(file: TAbstractFile): Promise<boolean | undefined> {
+    const { trashAnswer } = this.#store;
     record(this.#store, 'trashFile', file.path);
-    if (!this.#store.trashRemoves) return false;
+    if (trashAnswer === 'rejects') throw new Error('The stand-in could not move the file.');
+    if (trashAnswer === 'false') return false;
+    if (trashAnswer === 'kept') return true;
     detach(this.#store, file);
-    return true;
+    return trashAnswer === 'true' ? true : undefined;
   }
 
   async createNewNote(): Promise<TFile> {
@@ -549,7 +554,7 @@ const createStore = (): Store => ({
   leaves: [],
   basePath: DEFAULT_BASE_PATH,
   processFailure: null,
-  trashRemoves: true,
+  trashAnswer: 'true',
   clock: 0,
   data: null,
   dataHeld: Promise.resolve(),
@@ -626,8 +631,8 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   failProcess: (error) => {
     store.processFailure = error;
   },
-  answerTrash: (removed) => {
-    store.trashRemoves = removed;
+  answerTrash: (answer) => {
+    store.trashAnswer = answer;
   },
   useAdapterOtherThanDisk: () => {
     vault.adapter = new OtherAdapter();
