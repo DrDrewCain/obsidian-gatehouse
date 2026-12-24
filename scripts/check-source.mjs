@@ -52,10 +52,14 @@ const THREE_IMPORT = /\b(?:from|import|require)\s*\(?\s*(['"`])three(?:\/[^'"`]*
 const threeProblems = (path, text) =>
   !path.startsWith(THREE_HOME) && THREE_IMPORT.test(text) ? [`${path}: imports three outside src/brain/`] : [];
 
+const DYNAMIC_IMPORT = /\bimport\s*\(/;
+
+const dynamicImportProblems = (path, text) => (DYNAMIC_IMPORT.test(text) ? [`${path}: contains a dynamic import`] : []);
+
 export const sourceProblems = (path, text) => {
   const lowered = text.toLowerCase();
   const suppressions = SUPPRESSION_WORDS.filter((word) => lowered.includes(word)).map((word) => `${path}: contains ${word}`);
-  return [...suppressions, ...declareProblems(path, text), ...threeProblems(path, text)];
+  return [...suppressions, ...declareProblems(path, text), ...threeProblems(path, text), ...dynamicImportProblems(path, text)];
 };
 
 const main = async () => {
