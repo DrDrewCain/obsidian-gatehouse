@@ -377,7 +377,7 @@ const removeEntry = (socketPath: string): Result<true, string> => {
   }
 };
 
-const clearStaleSocket = async (socketPath: string, probeMs: number): Promise<Result<true, string>> => {
+export const clearStaleSocket = async (socketPath: string, probeMs: number): Promise<Result<true, string>> => {
   const exists = statQuietly(socketPath);
   if (!exists.ok) return exists;
   if (!exists.value) return ok(true);

@@ -8,8 +8,8 @@ import type { Result } from '../shared/result';
 import { createActivityLog } from '../transport/activityLog';
 import { writeDescriptor } from '../transport/descriptor';
 import type { Descriptor } from '../transport/descriptor';
-import { checkOwnedFile, descriptorPathFor, ensureRuntimeDir, launcherPathFor, logPathFor, runtimeDirIn, socketPathFor, vaultKeyFor, writeOwnedFile } from '../transport/runtimeDir';
-import { createBridgeServer, newToken } from '../transport/server';
+import { checkOwnedFile, checkRuntimeDir, descriptorPathFor, ensureRuntimeDir, launcherPathFor, logPathFor, runtimeDirIn, socketPathFor, vaultKeyFor, writeOwnedFile } from '../transport/runtimeDir';
+import { clearStaleSocket, createBridgeServer, newToken } from '../transport/server';
 import type { BridgeServer } from '../transport/server';
 import { createQueue } from './queue';
 
@@ -54,6 +54,8 @@ const holdsText = (file: string, uid: number, text: string): boolean => {
 
 const installLauncher = (file: string, uid: number, source: string): Result<true, string> =>
   holdsText(file, uid, source) ? ok(true) : attempt(() => writeOwnedFile(file, source), LAUNCHER_PROBLEM);
+
+const removeDescriptor = (file: string): Result<true, string> => attempt(() => rmSync(file, { force: true }), DESCRIPTOR_LEFT_PROBLEM);
 
 const inSingleQuotes = (path: string): string => `'${path.replaceAll("'", String.raw`'\''`)}'`;
 
@@ -139,20 +141,31 @@ export const createBridge = (deps: BridgeDeps): Bridge => {
   };
 
   const endSession = async ({ server, descriptorPath }: Session): Promise<Result<true, string>> => {
-    const removed = attempt(() => rmSync(descriptorPath, { force: true }), DESCRIPTOR_LEFT_PROBLEM);
+    const removed = removeDescriptor(descriptorPath);
     await server.stop();
     session = null;
     return removed;
   };
 
-  const close = async (): Promise<void> => {
-    const ended = session === null ? ok(true) : await endSession(session);
+  const removeLeftFiles = async (): Promise<Result<true, string>> => {
+    const vaultPath = realPathOf(deps.vaultBasePath);
+    if (deps.uid === null || vaultPath === undefined || !checkRuntimeDir(runtimeDir, deps.uid).ok) return ok(true);
+    const vaultKey = vaultKeyFor(vaultPath);
+    const cleared = await clearStaleSocket(socketPathFor(runtimeDir, vaultKey), LIMITS.staleSocketProbeMs);
+    return cleared.ok ? removeDescriptor(descriptorPathFor(runtimeDir, vaultKey)) : ok(true);
+  };
+
+  const settle = (ended: Result<true, string>): void => {
     const kept = current.problem === LOG_PROBLEM ? LOG_PROBLEM : null;
     publish({ running: false, problem: ended.ok ? kept : ended.error, clients: [] });
   };
 
+  const close = async (): Promise<void> => settle(session === null ? ok(true) : await endSession(session));
+
+  const turnOff = async (): Promise<void> => (session === null ? settle(await removeLeftFiles()) : close());
+
   return {
-    apply: () => inTurn(() => (deps.level() === 'off' ? close() : open())),
+    apply: () => inTurn(() => (deps.level() === 'off' ? turnOff() : open())),
     stop: () => inTurn(close),
     state: () => current,
     launcherCommand: () => {

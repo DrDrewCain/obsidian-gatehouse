@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
-import { createConnection } from 'node:net';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Dispatcher, Handled } from '../../src/core/dispatcher';
@@ -360,6 +360,69 @@ describe('a bridge that cannot start', () => {
     await second.stop();
     expect(world.descriptor().token).toBe(token);
     expect(await hello(world.socketPath, token)).toMatchObject({ ok: true });
+  });
+});
+
+describe('files left by an app that quit', () => {
+  const leaveSocket = async (world: World): Promise<void> => {
+    const other = join(world.runtimeDir, 'x');
+    const server = createServer();
+    await new Promise<void>((resolve) => {
+      server.listen({ path: other }, resolve);
+    });
+    renameSync(other, world.socketPath);
+    await new Promise((resolve) => server.close(resolve));
+  };
+
+  const leaveFiles = async (world: World): Promise<void> => {
+    mkdirSync(world.runtimeDir, { mode: 0o700 });
+    await leaveSocket(world);
+    for (const path of [world.descriptorPath, world.launcherPath, world.logPath]) writeFileSync(path, 'left', { mode: 0o600 });
+  };
+
+  it('are removed at level off, and the launcher and the log remain', async () => {
+    const world = makeWorld('off');
+    await leaveFiles(world);
+    expect(lstatSync(world.socketPath).isSocket()).toBe(true);
+    await world.bridge.apply();
+    expect([world.socketPath, world.descriptorPath, world.launcherPath, world.logPath].map(existsSync)).toEqual([false, false, true, true]);
+    expect(world.bridge.state()).toEqual({ running: false, problem: null, clients: [] });
+  });
+
+  it('are replaced by a start', async () => {
+    const world = makeWorld('read');
+    await leaveFiles(world);
+    await world.bridge.apply();
+    expect(await hello(world.socketPath, world.descriptor().token)).toMatchObject({ ok: true });
+  });
+
+  it('are left alone when they belong to another vault', async () => {
+    const world = makeWorld('off');
+    await leaveFiles(world);
+    const other = descriptorPathFor(world.runtimeDir, vaultKeyFor('/another vault'));
+    writeFileSync(other, 'other', { mode: 0o600 });
+    await world.bridge.apply();
+    expect(readFileSync(other, 'utf8')).toBe('other');
+    expect(existsSync(world.descriptorPath)).toBe(false);
+  });
+
+  it('are left alone while another instance answers on the socket', async () => {
+    const world = makeWorld('read');
+    await world.bridge.apply();
+    const { token } = world.descriptor();
+    const second = world.another({ level: () => 'off' });
+    await second.apply();
+    expect(second.state().problem).toBeNull();
+    expect(world.descriptor().token).toBe(token);
+    expect(await hello(world.socketPath, token)).toMatchObject({ ok: true });
+  });
+
+  it('are left alone in a directory that others may open', async () => {
+    const world = makeWorld('off');
+    await leaveFiles(world);
+    chmodSync(world.runtimeDir, 0o755);
+    await world.bridge.apply();
+    expect(existsSync(world.descriptorPath)).toBe(true);
   });
 });
 
