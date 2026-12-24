@@ -24,7 +24,7 @@ export type Lesson = Tally & {
   readonly evidence: string;
   readonly level: number;
   readonly confirmed: boolean;
-  readonly by: string;
+  readonly by: string | null;
   readonly session: string | null;
   readonly created: number | null;
   readonly helpedAt: number | null;
@@ -258,7 +258,7 @@ export const parseLesson = (path: string, text: string): Lesson | null => {
     evidence: withoutBlankEnds(sectionNamed(lines, headings, EVIDENCE)?.lines ?? []),
     level,
     confirmed: isTrueAt(block, 'confirmed'),
-    by: textAt(block, 'by') ?? UNKNOWN_WRITER,
+    by: textAt(block, 'by'),
     session: textAt(block, 'session'),
     created: timeAt(block, 'created'),
     helpedAt: timeAt(block, 'helped_at'),
@@ -324,9 +324,8 @@ const settingsFor = (tally: Tally, { verdict, time }: LessonMark): readonly Sett
   ];
 };
 
-export const markLesson = (text: string, mark: LessonMark): Result<string, BridgeError> => {
+export const markLesson = (text: string, lesson: Lesson | null, mark: LessonMark): Result<string, BridgeError> => {
   const { client, session, verdict, note, time } = mark;
-  const lesson = parseLesson('', text);
   const lines = linesOf(text);
   const block = blockOf(lines);
   if (lesson === null || block === null) return err(NOT_A_LESSON);
@@ -370,7 +369,7 @@ export const matchLesson = (note: LessonNote, terms: readonly string[], now: num
     helped,
     wrong,
     confirmed,
-    by,
+    by: by ?? UNKNOWN_WRITER,
     score: scoreOf(note, match, now),
     ...(level === 0 ? {} : { sources }),
   };

@@ -31,6 +31,8 @@ import type {
 } from '../shared/protocol';
 import { err, ok } from '../shared/result';
 import type { Result } from '../shared/result';
+import { adoptedAt, lessonAt } from './adoption';
+import type { AdoptedLessons, Belief } from './adoption';
 import { PERSON } from './events';
 import type { LiveEvent, Origin } from './events';
 import { sha256Hex } from './hash';
@@ -45,7 +47,6 @@ import {
   matchLesson,
   nextLevelOf,
   noteRefusal,
-  parseLesson,
   readTally,
   reviewEntry,
   reviewGroups,
@@ -68,6 +69,7 @@ export type DispatcherDeps = {
   readonly clock: Clock;
   readonly policy: () => PathPolicyConfig;
   readonly lessonsFolder: () => string | null;
+  readonly adopted: AdoptedLessons;
   readonly level: () => Level;
   readonly pluginVersion: string;
   readonly newId: () => string;
@@ -80,6 +82,7 @@ export type Dispatcher = {
   readonly changes: (limit: number) => readonly ChangeSummary[];
   readonly undo: (id: string) => Promise<Result<UndoResult, BridgeError>>;
   readonly undoLatest: () => Promise<Result<UndoResult, BridgeError>>;
+  readonly unadopted: () => Promise<number>;
   readonly clear: () => void;
 };
 
@@ -91,6 +94,13 @@ type Actor = { readonly origin: Origin; readonly client: string };
 type Context = { readonly deps: DispatcherDeps; readonly journal: Journal; readonly asker: Asker; readonly level: Level };
 type Candidate = { readonly note: NoteStat; readonly path: string };
 type Draft = Pick<NewJournalEntry, 'id' | 'time' | 'client' | 'session' | 'method' | 'path'>;
+type Landed = { readonly before: string | null; readonly after: string };
+type Landing<T> = {
+  readonly path: string;
+  readonly isKept: boolean;
+  readonly check: () => Promise<Result<unknown, BridgeError>>;
+  readonly write: () => Promise<Result<T, BridgeError>>;
+};
 type Change = (current: string) => Result<string, BridgeError>;
 type LessonParts = Pick<LessonDraft, 'title' | 'statement' | 'evidence'>;
 type UndoPlan = { readonly kind: 'trash' } | { readonly kind: 'restore'; readonly before: string };
@@ -118,6 +128,7 @@ const LESSONS_OFF: BridgeError = { code: 'NOT_FOUND', message: 'Lessons are swit
 const NOT_IN_LESSONS: BridgeError = { code: 'FORBIDDEN_PATH', message: 'The path is not in the lessons folder.' };
 const SAME_SOURCE: BridgeError = { code: 'BAD_REQUEST', message: 'The same source is named twice.' };
 const SOURCE_NOT_FOUND: BridgeError = { code: 'NOT_FOUND', message: 'No note is at the path of a source.' };
+const TOO_MANY_LESSONS: BridgeError = { code: 'CONFLICT', message: 'Too many lessons are adopted.' };
 const SOURCE_NOT_LINKABLE: BridgeError = { code: 'CONFLICT', message: 'A source has a name that a link cannot lead back to.' };
 
 const ignore = (): void => undefined;
@@ -331,22 +342,51 @@ const draftOf = ({ deps, asker }: Context, method: DispatchMethod, path: string)
   path,
 });
 
-const recorded = ({ journal }: Context, entry: NewJournalEntry): Done<WriteResult> => {
-  journal.add(entry);
-  return { outcome: ok({ path: entry.path, changeId: entry.id, sha256: entry.afterSha256 }), changeId: entry.id };
+const land = async <T>(deps: DispatcherDeps, { path, isKept, check, write }: Landing<T>): Promise<Result<T, BridgeError>> => {
+  const left = isKept ? [] : adoptedAt(deps.adopted, path, deps.fs);
+  if (left.length > 0) {
+    const checked = await check();
+    if (!checked.ok) return checked;
+    await deps.adopted.drop(left);
+  }
+  return write();
 };
 
-const withResult = <T>({ outcome, changeId }: Done<WriteResult>, resultOf: (written: WriteResult) => T): Done<T> => ({
-  outcome: outcome.ok ? ok(resultOf(outcome.value)) : outcome,
-  changeId,
-});
+const isLessonsOwn = (method: Method): boolean => method === 'lessons.remember' || method === 'lessons.mark';
 
-const createNote = async (context: Context, method: DispatchMethod, path: string, content: string): Promise<Done<WriteResult>> => {
+const carryOut = async <T>(
+  context: Context,
+  method: DispatchMethod,
+  path: string,
+  landing: Pick<Landing<Landed>, 'check' | 'write'>,
+  resultOf: (written: WriteResult, after: string) => T,
+): Promise<Done<T>> => {
+  const { deps, journal } = context;
+  const draft = draftOf(context, method, path);
+  const landed = await land(deps, { ...landing, path, isKept: isLessonsOwn(method) });
+  if (!landed.ok) return refusal(landed.error);
+  const { before, after } = landed.value;
+  const entry: NewJournalEntry = { ...draft, created: before === null, before, afterSha256: sha256Hex(after) };
+  journal.add(entry);
+  return { outcome: ok(resultOf({ path, changeId: entry.id, sha256: entry.afterSha256 }, after)), changeId: entry.id };
+};
+
+const accept = (): Promise<Result<unknown, BridgeError>> => Promise.resolve(ok(null));
+
+const createNote = async <T>(
+  context: Context,
+  method: DispatchMethod,
+  path: string,
+  content: string,
+  resultOf: (written: WriteResult) => T,
+): Promise<Done<T>> => {
   const { vault, fs } = context.deps;
   if (vault.exists(path) || fs.locate(`${fs.vaultRoot}/${path}`).kind !== 'absent') return refusal(ALREADY_EXISTS);
-  const draft = draftOf(context, method, path);
-  await vault.create(path, content);
-  return recorded(context, { ...draft, created: true, before: null, afterSha256: sha256Hex(content) });
+  const write = async (): Promise<Result<Landed, BridgeError>> => {
+    await vault.create(path, content);
+    return ok({ before: null, after: content });
+  };
+  return carryOut(context, method, path, { check: accept, write }, resultOf);
 };
 
 const withinNoteSize = (changed: Result<string, BridgeError>): Result<string, BridgeError> =>
@@ -380,11 +420,9 @@ const changeNote = async <T>(
 ): Promise<Done<T>> => {
   const { vault } = context.deps;
   if (vault.stat(path) === null) return refusal(NOTE_NOT_FOUND);
-  const draft = draftOf(context, method, path);
-  const outcome = await vault.modify(path, (current) => withinNoteSize(change(current)));
-  if (!outcome.ok) return refusal(outcome.error);
-  const { before, after } = outcome.value;
-  return withResult(recorded(context, { ...draft, created: false, before, afterSha256: sha256Hex(after) }), (written) => resultOf(written, after));
+  const bounded: Change = (current) => withinNoteSize(change(current));
+  const check = async (): Promise<Result<string, BridgeError>> => bounded(await vault.read(path));
+  return carryOut(context, method, path, { check, write: () => vault.modify(path, bounded) }, resultOf);
 };
 
 const setProperty = async (context: Context, path: string, { key, value }: SetPropertyParams): Promise<Done<WriteResult>> => {
@@ -392,22 +430,23 @@ const setProperty = async (context: Context, path: string, { key, value }: SetPr
   const stat = vault.stat(path);
   if (stat === null) return refusal(NOTE_NOT_FOUND);
   if (stat.size + LIMITS.maxAdditionBytes > LIMITS.maxNoteBytes) return refusal(PROPERTY_TOO_LARGE);
-  const draft = draftOf(context, 'notes.setProperty', path);
-  const outcome = await vault.setProperty(path, key, value);
-  return recorded(context, { ...draft, created: false, before: outcome.before, afterSha256: sha256Hex(outcome.after) });
+  const write = async (): Promise<Result<Landed, BridgeError>> => ok(await vault.setProperty(path, key, value));
+  return carryOut(context, 'notes.setProperty', path, { check: accept, write }, asWritten);
 };
 
+const beliefIn = (deps: DispatcherDeps, folder: string): Belief => ({ folder, isAdopted: deps.adopted.has });
+
 const visitLessons = async (
-  { deps }: Context,
-  folder: string,
+  deps: DispatcherDeps,
+  belief: Belief,
   policy: PathPolicyConfig,
   started: number,
   visit: (note: LessonNote) => void,
 ): Promise<boolean> => {
-  for (const [index, { note, path }] of candidatesIn(deps.vault, folder, true).entries()) {
+  for (const [index, { note, path }] of candidatesIn(deps.vault, belief.folder, true).entries()) {
     if (index === LIMITS.lessonMaxNotes || deps.clock.now() - started >= LIMITS.lessonBudgetMs) return true;
     if (note.size > LIMITS.maxNoteBytes || readablePath({ note, path }, policy, deps.fs) === null) continue;
-    const lesson = parseLesson(path, await deps.vault.read(path));
+    const lesson = lessonAt(belief, path, await deps.vault.read(path));
     if (lesson !== null) visit({ path, mtime: note.mtime, lesson });
   }
   return false;
@@ -417,7 +456,7 @@ const recallLessons = async (context: Context, folder: string, policy: PathPolic
   const now = context.deps.clock.now();
   const terms = splitQuery(params.query);
   const found: ScoredLesson[] = [];
-  const truncated = await visitLessons(context, folder, policy, now, (note) => {
+  const truncated = await visitLessons(context.deps, beliefIn(context.deps, folder), policy, now, (note) => {
     const scored = matchLesson(note, terms, now);
     if (scored !== null) found.push(scored);
   });
@@ -429,9 +468,19 @@ const reviewLessons = async (context: Context, folder: string, policy: PathPolic
   const started = clock.now();
   const level = params.level ?? LIMITS.lessonReviewLevelDefault;
   const entries: ReviewEntry[] = [];
-  const stopped = await visitLessons(context, folder, policy, started, (note) => entries.push(reviewEntry(note, level)));
+  const stopped = await visitLessons(context.deps, beliefIn(context.deps, folder), policy, started, (note) => entries.push(reviewEntry(note, level)));
   const { groups, truncated } = reviewGroups(entries, () => clock.now() - started < LIMITS.lessonBudgetMs);
   return answer(ok({ groups: groups.slice(0, params.limit ?? LIMITS.lessonReviewDefault), nextLevel: level + 1, truncated: stopped || truncated }));
+};
+
+const countUnadopted = async (deps: DispatcherDeps): Promise<number> => {
+  const folder = deps.lessonsFolder();
+  if (folder === null) return 0;
+  let count = 0;
+  await visitLessons(deps, { folder, isAdopted: (path) => !deps.adopted.has(path) }, deps.policy(), deps.clock.now(), () => {
+    count += 1;
+  });
+  return count;
 };
 
 const checkSources = ({ deps }: Context, sources: readonly string[]): Result<readonly string[], BridgeError> => {
@@ -453,7 +502,7 @@ const readSource = async ({ deps }: Context, folder: string, path: string): Prom
   const stat = deps.vault.stat(path);
   if (stat === null) return err(SOURCE_NOT_FOUND);
   if (!isInScope(path, folder, true) || stat.size > LIMITS.maxNoteBytes) return ok(null);
-  return ok(parseLesson(path, await deps.vault.read(path)));
+  return ok(lessonAt(beliefIn(deps, folder), path, await deps.vault.read(path)));
 };
 
 const levelAbove = async (context: Context, folder: string, sources: readonly string[]): Promise<Result<number, BridgeError>> => {
@@ -469,10 +518,14 @@ const levelAbove = async (context: Context, folder: string, sources: readonly st
 };
 
 const rememberLesson = async (context: Context, folder: string, path: string, parts: LessonParts, sources: readonly string[]): Promise<Done<RememberResult>> => {
+  const { adopted, clock } = context.deps;
+  if (adopted.isFull() && !adopted.has(path)) return refusal(TOO_MANY_LESSONS);
   const level = await levelAbove(context, folder, sources);
   if (!level.ok) return refusal(level.error);
-  const text = lessonText({ ...parts, sources, level: level.value, by: context.asker.name, session: context.asker.session, created: timeOf(context.deps.clock) });
-  return withResult(await createNote(context, 'lessons.remember', path, text), (written) => ({ ...written, level: level.value }));
+  const text = lessonText({ ...parts, sources, level: level.value, by: context.asker.name, session: context.asker.session, created: timeOf(clock) });
+  const done = await createNote(context, 'lessons.remember', path, text, (written) => ({ ...written, level: level.value }));
+  if (done.outcome.ok) await adopted.adopt(path);
+  return done;
 };
 
 const admitRemember = (context: Context, folder: string, params: RememberParams): Result<Work<RememberResult>, BridgeError> => {
@@ -496,7 +549,8 @@ const admitMark = (context: Context, folder: string, params: MarkParams): Result
   const path = checkPath(params.path, 'write', deps.policy(), deps.fs);
   if (!path.ok) return path;
   if (!isInScope(path.value, folder, true)) return err(NOT_IN_LESSONS);
-  const marking: Change = (current) => markLesson(current, { client: asker.name, session: asker.session, verdict, note, time: timeOf(deps.clock) });
+  const marking: Change = (current) =>
+    markLesson(current, lessonAt(beliefIn(deps, folder), path.value, current), { client: asker.name, session: asker.session, verdict, note, time: timeOf(deps.clock) });
   return ok({ path: path.value, heading: null, run: () => changeNote(context, 'lessons.mark', path.value, marking, asMarked) });
 };
 
@@ -528,32 +582,37 @@ const planOf = (entry: JournalEntry): Result<UndoPlan, BridgeError> => {
   return ok({ kind: 'restore', before: entry.before });
 };
 
-const trashCreated = async (vault: VaultPort, path: string, afterSha256: string): Promise<Result<'trashed', BridgeError>> => {
-  if (sha256Hex(await vault.read(path)) !== afterSha256) return err(CHANGED_SINCE);
-  await vault.trash(path);
-  return ok('trashed');
-};
-
-const restoreBefore = async (vault: VaultPort, path: string, before: string, afterSha256: string): Promise<Result<'content', BridgeError>> => {
-  const outcome = await vault.modify(path, (current) => (sha256Hex(current) === afterSha256 ? ok(before) : err(CHANGED_SINCE)));
-  return outcome.ok ? ok('content') : outcome;
+const undoing = (vault: VaultPort, path: string, plan: UndoPlan, afterSha256: string): Pick<Landing<UndoResult['restored']>, 'check' | 'write'> => {
+  const unchanged = (current: string): Result<string, BridgeError> => (sha256Hex(current) === afterSha256 ? ok(current) : err(CHANGED_SINCE));
+  const check = async (): Promise<Result<string, BridgeError>> => unchanged(await vault.read(path));
+  const trash = async (): Promise<Result<'trashed', BridgeError>> => {
+    const checked = await check();
+    if (!checked.ok) return checked;
+    await vault.trash(path);
+    return ok('trashed');
+  };
+  const restore = async (before: string): Promise<Result<'content', BridgeError>> => {
+    const outcome = await vault.modify(path, (current) => {
+      const checked = unchanged(current);
+      return checked.ok ? ok(before) : checked;
+    });
+    return outcome.ok ? ok('content') : outcome;
+  };
+  return { check, write: () => (plan.kind === 'trash' ? trash() : restore(plan.before)) };
 };
 
 const undoEntry = async (deps: DispatcherDeps, journal: Journal, entry: JournalEntry, path: string): Promise<Done<UndoResult>> => {
   const plan = planOf(entry);
   if (!plan.ok) return refusal(plan.error);
   if (deps.vault.stat(path) === null) return refusal(NOTE_NOT_FOUND);
-  const restored =
-    plan.value.kind === 'trash'
-      ? await trashCreated(deps.vault, path, entry.afterSha256)
-      : await restoreBefore(deps.vault, path, plan.value.before, entry.afterSha256);
+  const restored = await land(deps, { ...undoing(deps.vault, path, plan.value, entry.afterSha256), path, isKept: entry.method === 'lessons.mark' });
   if (!restored.ok) return refusal(restored.error);
   journal.markUndone(entry.id);
   return answer(ok({ id: entry.id, path, restored: restored.value }));
 };
 
 const isLessonChangeOf = ({ method, session }: JournalEntry, asker: Asker): boolean =>
-  (method === 'lessons.remember' || method === 'lessons.mark') && session === asker.session;
+  isLessonsOwn(method) && session === asker.session;
 
 const admitUndo = (
   deps: DispatcherDeps,
@@ -590,7 +649,7 @@ const admitRequest = (context: Context, request: ParsedRequest): Result<Work<unk
     }
     case 'notes.create': {
       const { params } = request;
-      return admitPath(context, params.path, 'create', undefined, (path) => createNote(context, 'notes.create', path, params.content));
+      return admitPath(context, params.path, 'create', undefined, (path) => createNote(context, 'notes.create', path, params.content, asWritten));
     }
     case 'notes.append': {
       const { params } = request;
@@ -676,6 +735,7 @@ export const createDispatcher = (deps: DispatcherDeps): Dispatcher => {
     changes: (limit) => journal.list(limit),
     undo: (id) => undoAsPerson(() => findEntry(journal, id)),
     undoLatest: () => undoAsPerson(() => latestEntry(journal)),
+    unadopted: () => countUnadopted(deps),
     clear: () => journal.clear(),
   };
 };

@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildAll } from '../../build.mjs';
+import { createAdoptedLessons } from '../../src/core/adoption';
 import { createDispatcher } from '../../src/core/dispatcher';
 import { DEFAULT_PROTECTED_NAMES } from '../../src/core/pathPolicy';
 import { TOOLS } from '../../src/launcher/tools';
@@ -45,6 +46,7 @@ describe('the command a person pastes', () => {
       clock,
       policy: () => ({ configDir: '.obsidian', protectedNames: DEFAULT_PROTECTED_NAMES, protectedPaths: [], readableLinkedFolders: [] }),
       lessonsFolder: () => 'Lessons',
+      adopted: createAdoptedLessons([], { save: () => Promise.resolve(), changed: () => undefined }),
       level: () => 'read',
       pluginVersion: '0.1.0',
       newId: () => '000000000001',

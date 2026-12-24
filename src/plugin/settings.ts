@@ -2,7 +2,7 @@ import { DEFAULT_PROTECTED_NAMES, checkPath, isSamePath } from '../core/pathPoli
 import type { PathPolicyConfig, PathPurpose } from '../core/pathPolicy';
 import type { RealPathPort } from '../core/ports';
 import { isRecord } from '../core/validate';
-import { LEVELS } from '../shared/protocol';
+import { LEVELS, LIMITS } from '../shared/protocol';
 import type { Level } from '../shared/protocol';
 
 export type GatehouseSettings = {
@@ -50,6 +50,11 @@ export const parseSettings = (stored: unknown): GatehouseSettings => {
     readableLinkedFolders: listOr(stored['readableLinkedFolders'], DEFAULT_SETTINGS.readableLinkedFolders),
     lessonsFolder: typeof stored['lessonsFolder'] === 'string' ? parseFolder(stored['lessonsFolder']) : DEFAULT_SETTINGS.lessonsFolder,
   };
+};
+
+export const parseAdopted = (stored: unknown): readonly string[] => {
+  const paths = isRecord(stored) ? stored['adoptedLessons'] : null;
+  return Array.isArray(paths) ? paths.filter((path) => typeof path === 'string').slice(0, LIMITS.adoptedLessons) : [];
 };
 
 export const parseList = (text: string): readonly string[] => trimmedEntries(text.split('\n'));

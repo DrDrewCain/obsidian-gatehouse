@@ -22,6 +22,7 @@ vi.mock('../../src/brain/view', async () => {
 });
 
 const MANIFEST = { id: 'gatehouse', name: 'Gatehouse', version: '0.0.0', minAppVersion: '0.0.0', author: '', description: '' };
+const STORED = { ...DEFAULT_SETTINGS, adoptedLessons: [] };
 const UNSUPPORTED_NOTICE = 'Gatehouse: This platform is not supported.';
 const UNSAVED_NOTICE = 'Gatehouse: The settings could not be saved.';
 
@@ -138,6 +139,52 @@ describe('the plugin as it loads', () => {
   });
 });
 
+describe('the adopted lessons', () => {
+  const LESSON = '---\ngatehouse: lesson\nlevel: 0\n---\n# T\n\nAlpha.\n';
+  const PATH = 'Lessons/a.md';
+
+  const load = async (adoptedLessons: readonly unknown[], prepare: (world: World) => void = () => undefined): Promise<World> => {
+    const world = makeWorld('edit');
+    world.controls.storeData({ level: 'edit', adoptedLessons });
+    world.controls.addNote(PATH, LESSON);
+    world.controls.addNote('Lessons/b.md', LESSON);
+    prepare(world);
+    await world.plugin.onload();
+    world.controls.readyLayout();
+    await running(world);
+    return world;
+  };
+
+  const recalled = async (world: World): Promise<unknown> => {
+    const reply = await clientOf(world).call('lessons.recall', { query: 'alpha' });
+    return reply.ok ? reply.value : reply;
+  };
+
+  it('are read from the data of the plugin, and no other note is believed', async () => {
+    expect(await recalled(await load([PATH, 7]))).toMatchObject({ lessons: [{ path: PATH }] });
+    expect(await recalled(await load([]))).toEqual({ lessons: [], truncated: false });
+  });
+
+  it('and the settings are written together, so that neither write loses the other', async () => {
+    const world = await load([PATH]);
+    const reply = clientOf(world).call('lessons.remember', { title: 'New', statement: 'Alpha.' });
+    await runCommand(world, 'Allow edits');
+    await reply;
+    const both = { ...STORED, level: 'edit', adoptedLessons: [PATH, 'Lessons/New.md'] };
+    expect(world.controls.savedData().at(-1)).toEqual(both);
+    await runCommand(world, 'Allow reading');
+    expect(world.controls.savedData().at(-1)).toEqual({ ...both, level: 'read' });
+  });
+
+  it('stay as they are in the run, with a notice, when they cannot be saved', async () => {
+    const world = await load([PATH], ({ controls }) => controls.failSave());
+    takeNotices();
+    expect(await clientOf(world).call('lessons.remember', { title: 'New', statement: 'Alpha.' })).toMatchObject({ ok: true });
+    expect(takeNotices()).toContain(UNSAVED_NOTICE);
+    expect(await recalled(world)).toMatchObject({ lessons: [{ path: 'Lessons/New.md' }, { path: PATH }] });
+  });
+});
+
 describe('a change of the level', () => {
   it('has the six commands', async () => {
     const world = await loadAndReady('off');
@@ -156,13 +203,13 @@ describe('a change of the level', () => {
     await runCommand(world, 'Allow edits');
     expect(existsSync(world.descriptorPath)).toBe(true);
     expect(shownText(world)).toBe('Gatehouse: Edit');
-    expect(world.controls.savedData().at(-1)).toEqual({ ...DEFAULT_SETTINGS, level: 'edit' });
+    expect(world.controls.savedData().at(-1)).toEqual({ ...STORED, level: 'edit' });
     await runCommand(world, 'Allow reading');
     expect(shownText(world)).toBe('Gatehouse: Read');
     await runCommand(world, 'Turn off');
     expect(existsSync(world.descriptorPath)).toBe(false);
     expect(shownText(world)).toBe('Gatehouse: Off');
-    expect(world.controls.savedData().at(-1)).toEqual({ ...DEFAULT_SETTINGS, level: 'off' });
+    expect(world.controls.savedData().at(-1)).toEqual({ ...STORED, level: 'off' });
   });
 
   it('takes effect from the menu of the status bar, which marks the level', async () => {
@@ -462,7 +509,7 @@ describe('the settings tab', () => {
     expect(world.controls.savedData()).toEqual([]);
     leave(tab, 'Protected paths');
     expect(await client.call('notes.append', edit)).toMatchObject(FORBIDDEN);
-    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...DEFAULT_SETTINGS, level: 'edit', protectedPaths: ['Notes'] }]));
+    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...STORED, level: 'edit', protectedPaths: ['Notes'] }]));
   });
 
   it('keeps a protected path protected while it is retyped', async () => {
@@ -500,7 +547,7 @@ describe('the settings tab', () => {
     await enter(tab, 'Lessons folder', 'notes/');
     expect(notes()).toEqual(['The vault has a folder spelled Notes. Type it exactly so, or the lessons kept there will not be found.']);
     leave(tab, 'Lessons folder');
-    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...DEFAULT_SETTINGS, lessonsFolder: 'notes' }]));
+    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...STORED, lessonsFolder: 'notes' }]));
     const [shown] = openTab(world).all('gatehouse-lessons-notes');
     expect(shown?.textContent).toContain('spelled Notes.');
     await enter(tab, 'Lessons folder', 'Notes');
@@ -520,7 +567,7 @@ describe('the settings tab', () => {
     leave(tab, 'Lessons folder');
     expect(await create('Lessons/a.md')).toMatchObject({ ok: true });
     expect(await create('Learned/a.md')).toMatchObject(FORBIDDEN);
-    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...DEFAULT_SETTINGS, level: 'edit', lessonsFolder: 'Learned' }]));
+    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...STORED, level: 'edit', lessonsFolder: 'Learned' }]));
     await enter(tab, 'Lessons folder', '');
     leave(tab, 'Lessons folder');
     expect(await create('Learned/a.md')).toMatchObject({ ok: true });
@@ -554,7 +601,7 @@ describe('the settings tab', () => {
     const tab = openTab(world);
     await enter(tab, 'Protected paths', 'Private');
     world.controls.settingTabs()[0]?.hide();
-    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...DEFAULT_SETTINGS, protectedPaths: ['Private'] }]));
+    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...STORED, protectedPaths: ['Private'] }]));
     expect(tab.children).toEqual([]);
   });
 

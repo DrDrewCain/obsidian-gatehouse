@@ -6,7 +6,7 @@ import {
   groupLessons,
   lessonText,
   linksBack,
-  markLesson,
+  markLesson as markParsed,
   matchLesson,
   nextLevelOf,
   noteRefusal,
@@ -29,6 +29,8 @@ const WRITER = 'aaaaaaaaaaaa';
 const READER = 'bbbbbbbbbbbb';
 const OTHER = 'cccccccccccc';
 const AWKWARD_NAME = 'a "b": c #d';
+
+const markLesson = (text: string, by: LessonMark): ReturnType<typeof markParsed> => markParsed(text, parseLesson(PATH, text), by);
 
 const draft = (change: Partial<LessonDraft> = {}): LessonDraft => ({
   title: 'Retry once',
@@ -159,7 +161,7 @@ describe('parseLesson', () => {
       wrong: 0,
       confirmed: false,
       retired: false,
-      by: 'unknown',
+      by: null,
       created: null,
       helpedAt: null,
     });

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PROTECTED_NAMES } from '../../src/core/pathPolicy';
 import type { PathPolicyConfig } from '../../src/core/pathPolicy';
-import { DEFAULT_SETTINGS, acceptedLessonsFolder, entriesThatCannotMatch, parseList, parseSettings, unmatchedFolders } from '../../src/plugin/settings';
+import { DEFAULT_SETTINGS, acceptedLessonsFolder, entriesThatCannotMatch, parseAdopted, parseList, parseSettings, unmatchedFolders } from '../../src/plugin/settings';
 import type { GatehouseSettings } from '../../src/plugin/settings';
+import { LIMITS } from '../../src/shared/protocol';
 import { createFakeRealPath } from '../core/fakeRealPath';
 
 const NBSP = String.fromCodePoint(0xa0);
@@ -72,6 +73,22 @@ describe('parseSettings', () => {
 
   it('turns a stored protectedNames of one blank entry into the empty list, not the default', () => {
     expect(parseSettings({ protectedNames: ['  '] })).toStrictEqual({ ...DEFAULT_SETTINGS, protectedNames: [] });
+  });
+});
+
+describe('the stored set of adopted lessons', () => {
+  it.each([
+    { name: 'nothing is stored', stored: null, adopted: [] },
+    { name: 'the list is missing', stored: {}, adopted: [] },
+    { name: 'it is not a list', stored: { adoptedLessons: 'Lessons/a.md' }, adopted: [] },
+    { name: 'some entries are not strings', stored: { adoptedLessons: ['Lessons/a.md', 7, null, ['x'], 'Lessons/b.md'] }, adopted: ['Lessons/a.md', 'Lessons/b.md'] },
+  ])('is $adopted when $name', ({ stored, adopted }) => {
+    expect(parseAdopted(stored)).toEqual(adopted);
+  });
+
+  it('is cut at the limit', () => {
+    const paths = Array.from({ length: LIMITS.adoptedLessons + 1 }, (_entry, index) => `Lessons/${index}.md`);
+    expect(parseAdopted({ adoptedLessons: [1, ...paths] })).toEqual(paths.slice(0, LIMITS.adoptedLessons));
   });
 });
 

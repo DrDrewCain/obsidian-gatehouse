@@ -3,6 +3,8 @@ import { homedir } from 'node:os';
 import { FileSystemAdapter, Menu, Notice, Plugin } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { createBrainView } from '../brain/view';
+import { createAdoptedLessons } from '../core/adoption';
+import type { AdoptedLessons } from '../core/adoption';
 import { createDispatcher } from '../core/dispatcher';
 import type { Dispatcher } from '../core/dispatcher';
 import type { LiveEvent } from '../core/events';
@@ -23,14 +25,14 @@ import { GatehouseLiveView, LIVE_VIEW_TYPE } from './liveView';
 import { createNodeRealPath } from './nodeRealPath';
 import { createObsidianVault } from './obsidianVault';
 import { createQueue } from './queue';
-import { DEFAULT_SETTINGS, acceptedLessonsFolder, parseSettings } from './settings';
+import { DEFAULT_SETTINGS, acceptedLessonsFolder, parseAdopted, parseSettings } from './settings';
 import type { GatehouseSettings } from './settings';
 import { GatehouseSettingsTab } from './settingsTab';
 import { clientConfig } from './settingsText';
 import { LEVEL_WORDS, noticesFor, statusText, undoNotice } from './statusBar';
 import { createVaultSource } from './vaultSource';
 
-type Gate = { readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void };
+type Gate = { readonly adopted: AdoptedLessons; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void };
 type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
@@ -93,9 +95,10 @@ export default class GatehousePlugin extends Plugin {
       raiseNotice(UNSUPPORTED_NOTICE);
       return;
     }
-    this.#settings = parseSettings(await this.loadData());
+    const stored: unknown = await this.loadData();
+    this.#settings = parseSettings(stored);
     if (this.#unloaded) return;
-    const gate = this.#createGate(adapter);
+    const gate = this.#createGate(adapter, parseAdopted(stored));
     this.#gate = gate;
     gate.showStatus();
     for (const { id, name, level } of LEVEL_COMMANDS) this.addCommand({ id, name, callback: () => this.#setLevel(gate, level) });
@@ -116,7 +119,7 @@ export default class GatehousePlugin extends Plugin {
     this.app.workspace.detachLeavesOfType(BRAIN_VIEW_TYPE);
   }
 
-  #createGate(adapter: FileSystemAdapter): Gate {
+  #createGate(adapter: FileSystemAdapter, stored: readonly string[]): Gate {
     const vaultBasePath = adapter.getBasePath();
     const fs = createNodeRealPath(vaultBasePath, (path) => adapter.getFullPath(path));
     const level = (): Level => this.#settings.level;
@@ -131,12 +134,14 @@ export default class GatehousePlugin extends Plugin {
     const store = createLiveStore(CLOCK);
     const events = fanOut<LiveEvent>([store.push]);
     const clients = fanOut<readonly string[]>([store.setClients]);
+    const adopted = createAdoptedLessons(stored, { save: () => this.#save(adopted), changed: () => undefined });
     const dispatcher = createDispatcher({
       vault,
       fs,
       clock: CLOCK,
       policy,
       lessonsFolder: () => lessonsFolderFrom(this.#settings.lessonsFolder),
+      adopted,
       level,
       pluginVersion: GATEHOUSE_VERSION,
       newId: () => randomBytes(CHANGE_ID_LENGTH / HEX_DIGITS_PER_BYTE).toString('hex'),
@@ -167,7 +172,7 @@ export default class GatehousePlugin extends Plugin {
       onState,
       onEvent: events.send,
     });
-    const gate: Gate = { lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus };
+    const gate: Gate = { adopted, lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus };
     item.classList.add(CLICKABLE_CLASS);
     item.addEventListener('click', (event) => this.#showMenu(gate, event));
     return gate;
@@ -216,8 +221,8 @@ export default class GatehousePlugin extends Plugin {
     return new GatehouseSettingsTab(this.app, this, {
       settings: () => this.#settings,
       setLevel: (level) => this.#setLevel(gate, level),
-      setList: (list, entries) => this.#change({ [list]: entries }),
-      setLessonsFolder: (lessonsFolder) => this.#change({ lessonsFolder }),
+      setList: (list, entries) => this.#change(gate, { [list]: entries }),
+      setLessonsFolder: (lessonsFolder) => this.#change(gate, { lessonsFolder }),
       acceptsLessonsFolder: (folder) => gate.lessonsFolderFrom(folder) !== null,
       listContext: () => ({ configDir: vault.configDir, folderPaths: vault.getAllFolders(false).map((folder) => folder.path) }),
       command: gate.bridge.launcherCommand,
@@ -262,20 +267,29 @@ export default class GatehousePlugin extends Plugin {
     if (this.#unloaded) return;
     this.#settings = { ...this.#settings, level };
     gate.showStatus();
-    await Promise.all([this.#apply(gate), this.#save()]);
+    await Promise.all([this.#apply(gate), this.#saveSettings(gate)]);
   }
 
-  async #change(change: Partial<GatehouseSettings>): Promise<void> {
+  async #change(gate: Gate, change: Partial<GatehouseSettings>): Promise<void> {
     if (this.#unloaded) return;
     this.#settings = { ...this.#settings, ...change };
-    await this.#save();
+    await this.#saveSettings(gate);
   }
 
-  async #save(): Promise<void> {
+  async #saveSettings({ adopted }: Gate): Promise<void> {
     try {
-      await this.#saving(() => this.saveData(this.#settings));
+      await this.#save(adopted);
     } catch {
+      return;
+    }
+  }
+
+  async #save(adopted: AdoptedLessons): Promise<void> {
+    try {
+      await this.#saving(() => this.saveData({ ...this.#settings, adoptedLessons: adopted.paths() }));
+    } catch (error) {
       raiseNotice(UNSAVED_NOTICE);
+      throw error;
     }
   }
 }

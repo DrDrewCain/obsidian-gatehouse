@@ -59,6 +59,7 @@ export const LIMITS = {
   lessonReviewMax: 10,
   lessonHalfLifeDays: 90,
   lessonRetiringMarks: 3,
+  adoptedLessons: 10000,
   lessonMaxNotes: 2000,
   lessonBudgetMs: 2000,
   lessonGroupMin: 2,

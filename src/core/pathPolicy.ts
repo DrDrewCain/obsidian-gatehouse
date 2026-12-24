@@ -234,6 +234,11 @@ const realPathOf = (segments: Segments, fs: RealPathPort): Result<RealPath, Brid
   return ok({ path: joinPath(fs.vaultRoot, segments), located: 0 });
 };
 
+export const realPlace = (path: string, fs: RealPathPort): string | null => {
+  const real = realPathOf(entrySegments(path), fs);
+  return real.ok ? judgedEntrySegments(real.value.path).join('/') : null;
+};
+
 const linkedFolderRefusal = (
   entryLength: number,
   segments: Segments,

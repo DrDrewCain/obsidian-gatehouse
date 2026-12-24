@@ -1,3 +1,5 @@
+import { createAdoptedLessons } from '../../src/core/adoption';
+import type { AdoptedLessons } from '../../src/core/adoption';
 import { createDispatcher } from '../../src/core/dispatcher';
 import type { Asker, Dispatcher, DispatcherDeps, Handled } from '../../src/core/dispatcher';
 import type { LiveEvent } from '../../src/core/events';
@@ -30,12 +32,15 @@ export type Options = {
   readonly links?: Readonly<Record<string, string>>;
   readonly level?: Level;
   readonly lessonsFolder?: string | null;
+  readonly adopted?: readonly string[];
+  readonly saveAdopted?: () => Promise<void>;
   readonly readMs?: number;
   readonly deps?: (deps: DispatcherDeps) => DispatcherDeps;
 };
 export type World = {
   readonly clock: ManualClock;
   readonly vault: FakeVault;
+  readonly adopted: AdoptedLessons;
   readonly state: State;
   readonly events: LiveEvent[];
   readonly hooks: Hooks;
@@ -65,6 +70,10 @@ export const createWorld = (options: Options = {}): World => {
   const files = options.files ?? Object.keys(notes).map((path) => `${ROOT}/${path}`);
   const fs = createFakeRealPath({ root: ROOT, files, links: options.links ?? {} });
   const state: State = { level: options.level ?? 'edit', policy: DEFAULT_POLICY, lessonsFolder: options.lessonsFolder === undefined ? 'Lessons' : options.lessonsFolder };
+  const adopted = createAdoptedLessons(options.adopted ?? Object.keys(notes).filter((path) => path.startsWith(`${state.lessonsFolder ?? ''}/`)), {
+    save: options.saveAdopted ?? (() => Promise.resolve()),
+    changed: () => undefined,
+  });
   const events: LiveEvent[] = [];
   const hooks: Hooks = { listener: () => undefined };
   let ids = 0;
@@ -74,6 +83,7 @@ export const createWorld = (options: Options = {}): World => {
     clock,
     policy: () => state.policy,
     lessonsFolder: () => state.lessonsFolder,
+    adopted,
     level: () => state.level,
     pluginVersion: PLUGIN_VERSION,
     newId: () => {
@@ -86,7 +96,7 @@ export const createWorld = (options: Options = {}): World => {
     },
   };
   const dispatcher = createDispatcher(options.deps === undefined ? deps : options.deps(deps));
-  return { clock, vault, state, events, hooks, dispatcher, handle: (method, params, client = CLIENT) => dispatcher.handle(askerOf(client), method, params) };
+  return { clock, vault, adopted, state, events, hooks, dispatcher, handle: (method, params, client = CLIENT) => dispatcher.handle(askerOf(client), method, params) };
 };
 
 export const codeOfResult = (outcome: Result<unknown, BridgeError>): ErrorCode | null => (outcome.ok ? null : outcome.error.code);
