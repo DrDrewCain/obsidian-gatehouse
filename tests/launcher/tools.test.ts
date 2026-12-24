@@ -5,7 +5,7 @@ import { BRIDGE_DROPPED_CHANGE_TEXT, BRIDGE_DROPPED_TEXT, TOOLS } from '../../sr
 import { LIMITS, METHODS } from '../../src/shared/protocol';
 import type { Method } from '../../src/shared/protocol';
 
-type Shape = { readonly method: Exclude<Method, 'hello'>; readonly properties: readonly string[]; readonly required: readonly string[]; readonly annotations: ToolAnnotations; readonly ranges: Readonly<Record<string, readonly string[]>>; readonly sample: Readonly<Record<string, unknown>> };
+type Shape = { readonly method: Exclude<Method, 'hello'>; readonly properties: readonly string[]; readonly required: readonly string[]; readonly annotations: ToolAnnotations; readonly sample: Readonly<Record<string, unknown>> };
 
 const READ: ToolAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const ADD: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
@@ -14,18 +14,12 @@ const CHANGE: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, id
 const SHA = 'ab'.repeat(32);
 
 const EXPECTED: Readonly<Record<string, Shape>> = {
-  vault_info: { method: 'vault.info', properties: [], required: [], annotations: READ, ranges: {}, sample: {} },
+  vault_info: { method: 'vault.info', properties: [], required: [], annotations: READ, sample: {} },
   list_notes: {
     method: 'notes.list',
     properties: ['folder', 'recursive', 'limit', 'cursor'],
     required: [],
     annotations: READ,
-    ranges: {
-      folder: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`],
-      recursive: [],
-      limit: ['minimum=1', `maximum=${LIMITS.listMax}`],
-      cursor: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`],
-    },
     sample: { folder: 'Projects', recursive: false, limit: 10, cursor: 'Projects/a.md' },
   },
   search_notes: {
@@ -33,11 +27,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['query', 'folder', 'limit'],
     required: ['query'],
     annotations: READ,
-    ranges: {
-      query: ['minLength=1', `maxLength=${LIMITS.maxQueryLength}`],
-      folder: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`],
-      limit: ['minimum=1', `maximum=${LIMITS.searchMax}`],
-    },
     sample: { query: 'alpha', folder: 'Projects', limit: 5 },
   },
   read_note: {
@@ -45,11 +34,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['path', 'heading', 'maxBytes'],
     required: ['path'],
     annotations: READ,
-    ranges: {
-      path: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`],
-      heading: ['minLength=1', `maxLength=${LIMITS.maxHeadingLength}`],
-      maxBytes: ['minimum=1', `maximum=${LIMITS.maxNoteBytes}`],
-    },
     sample: { path: 'a.md', heading: '## State', maxBytes: 100 },
   },
   open_note: {
@@ -57,10 +41,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['path', 'heading'],
     required: ['path'],
     annotations: READ,
-    ranges: {
-      path: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`],
-      heading: ['minLength=1', `maxLength=${LIMITS.maxHeadingLength}`],
-    },
     sample: { path: 'a.md', heading: 'State' },
   },
   create_note: {
@@ -68,7 +48,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['path', 'content'],
     required: ['path', 'content'],
     annotations: ADD,
-    ranges: { path: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`], content: [] },
     sample: { path: 'new.md', content: 'text' },
   },
   append_to_note: {
@@ -76,7 +55,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['path', 'content'],
     required: ['path', 'content'],
     annotations: ADD,
-    ranges: { path: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`], content: ['minLength=1'] },
     sample: { path: 'a.md', content: 'text' },
   },
   insert_after_heading: {
@@ -84,12 +62,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['path', 'heading', 'content', 'position'],
     required: ['path', 'heading', 'content'],
     annotations: ADD,
-    ranges: {
-      path: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`],
-      heading: ['minLength=1', `maxLength=${LIMITS.maxHeadingLength}`],
-      content: ['minLength=1'],
-      position: [],
-    },
     sample: { path: 'a.md', heading: 'State', content: 'text', position: 'start' },
   },
   replace_in_note: {
@@ -97,12 +69,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['path', 'oldText', 'newText', 'expectedSha256'],
     required: ['path', 'oldText', 'newText'],
     annotations: CHANGE,
-    ranges: {
-      path: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`],
-      oldText: ['minLength=1'],
-      newText: [],
-      expectedSha256: ['minLength=64', 'maxLength=64'],
-    },
     sample: { path: 'a.md', oldText: 'alpha', newText: 'gamma', expectedSha256: SHA },
   },
   set_property: {
@@ -110,11 +76,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['path', 'key', 'value'],
     required: ['path', 'key', 'value'],
     annotations: CHANGE,
-    ranges: {
-      path: ['minLength=1', `maxLength=${LIMITS.maxPathLength}`],
-      key: ['minLength=1', `maxLength=${LIMITS.propertyKeyMax}`],
-      value: [`maxLength=${LIMITS.propertyTextMax}`, `maxLength=${LIMITS.propertyListItemMax}`],
-    },
     sample: { path: 'a.md', key: 'status', value: ['one', 'two'] },
   },
   list_changes: {
@@ -122,7 +83,6 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['limit'],
     required: [],
     annotations: READ,
-    ranges: { limit: ['minimum=1', `maximum=${LIMITS.changesMax}`] },
     sample: { limit: 5 },
   },
   undo_change: {
@@ -130,13 +90,54 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     properties: ['id'],
     required: ['id'],
     annotations: CHANGE,
-    ranges: { id: ['minLength=12', 'maxLength=12'] },
     sample: { id: '0123456789ab' },
   },
 };
 
+type Schema = Readonly<Record<string, unknown>>;
+
+const string = (minLength?: number, maxLength?: number): Schema => ({
+  type: 'string',
+  ...(minLength === undefined ? {} : { minLength }),
+  ...(maxLength === undefined ? {} : { maxLength }),
+});
+const whole = (minimum: number, maximum: number): Schema => ({ type: 'integer', minimum, maximum });
+const PATH = string(1, LIMITS.maxPathLength);
+const HEADING = string(1, LIMITS.maxHeadingLength);
+
+const FIELDS: Readonly<Record<string, Readonly<Record<string, Schema>>>> = {
+  vault_info: {},
+  list_notes: { folder: PATH, recursive: { type: 'boolean' }, limit: whole(1, LIMITS.listMax), cursor: PATH },
+  search_notes: { query: string(1, LIMITS.maxQueryLength), folder: PATH, limit: whole(1, LIMITS.searchMax) },
+  read_note: { path: PATH, heading: HEADING, maxBytes: whole(1, LIMITS.maxNoteBytes) },
+  open_note: { path: PATH, heading: HEADING },
+  create_note: { path: PATH, content: string() },
+  append_to_note: { path: PATH, content: string(1) },
+  insert_after_heading: { path: PATH, heading: HEADING, content: string(1), position: { type: 'string', enum: ['start', 'end'] } },
+  replace_in_note: {
+    path: PATH,
+    oldText: string(1),
+    newText: string(),
+    expectedSha256: { type: 'string', minLength: 64, maxLength: 64, pattern: '^[0-9a-fA-F]{64}$' },
+  },
+  set_property: {
+    path: PATH,
+    key: string(1, LIMITS.propertyKeyMax),
+    value: {
+      anyOf: [
+        string(undefined, LIMITS.propertyTextMax),
+        { type: 'number' },
+        { type: 'boolean' },
+        { type: 'array', maxItems: LIMITS.propertyListMax, items: string(undefined, LIMITS.propertyListItemMax) },
+        { type: 'null' },
+      ],
+    },
+  },
+  list_changes: { limit: whole(1, LIMITS.changesMax) },
+  undo_change: { id: { type: 'string', minLength: 12, maxLength: 12, pattern: '^[0-9a-fA-F]{12}$' } },
+};
+
 const NAMES = ['vault_info', 'list_notes', 'search_notes', 'read_note', 'open_note', 'create_note', 'append_to_note', 'insert_after_heading', 'replace_in_note', 'set_property', 'list_changes', 'undo_change'];
-const RANGE_KEYWORDS = ['minimum', 'maximum', 'minLength', 'maxLength'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -146,10 +147,10 @@ const propertiesOf = (tool: ToolDefinition): Record<string, unknown> => {
   return properties;
 };
 
-const rangesIn = (schema: unknown): string[] => {
-  if (Array.isArray(schema)) return schema.flatMap(rangesIn);
-  if (!isRecord(schema)) return [];
-  return Object.entries(schema).flatMap(([key, value]) => (RANGE_KEYWORDS.includes(key) ? [`${key}=${String(value)}`] : rangesIn(value)));
+const withoutDescriptions = (schema: unknown): unknown => {
+  if (Array.isArray(schema)) return schema.map(withoutDescriptions);
+  if (!isRecord(schema)) return schema;
+  return Object.fromEntries(Object.entries(schema).filter(([key]) => key !== 'description').map(([key, value]) => [key, withoutDescriptions(value)]));
 };
 
 const toolNamed = (name: string): ToolDefinition => {
@@ -202,12 +203,14 @@ describe('TOOLS', () => {
     for (const tool of NAMES.map(toolNamed)) expect(tool.annotations, tool.name).toEqual(shapeOf(tool.name).annotations);
   });
 
-  it('gives each field the ranges of section 8, read from LIMITS where there is one', () => {
+  it('gives each property the whole schema that section 8 gives it, read from LIMITS where there is one', () => {
     for (const tool of NAMES.map(toolNamed)) {
-      const shape = shapeOf(tool.name);
       const properties = propertiesOf(tool);
-      for (const [field, expected] of Object.entries(shape.ranges)) {
-        expect(rangesIn(properties[field]).sort(), `${tool.name}.${field}`).toEqual([...expected].sort());
+      const expected = FIELDS[tool.name] ?? {};
+      expect(Object.keys(properties).sort(), tool.name).toEqual(Object.keys(expected).sort());
+      for (const [field, schema] of Object.entries(properties)) {
+        expect(withoutDescriptions(schema), `${tool.name}.${field}`).toEqual(expected[field]);
+        expect(isRecord(schema) && typeof schema['description'] === 'string' && schema['description'].length > 0, `${tool.name}.${field} has a description`).toBe(true);
       }
     }
   });
