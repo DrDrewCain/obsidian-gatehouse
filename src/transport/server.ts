@@ -65,7 +65,7 @@ const STOPPED_MESSAGE = 'The bridge was stopped while it was starting.';
 
 type Incoming = { readonly kind: 'line'; readonly text: string } | { readonly kind: 'unreadable' } | { readonly kind: 'overflow' };
 type EntryBase = { readonly client: string; readonly method: string; readonly path?: string; readonly changeId?: string };
-type RaiseRefusal = (client: string, method: string, code: ErrorCode) => void;
+type RaiseRefusal = (client: string, method: ResultEvent['method'], code: ErrorCode) => void;
 type Refused = { readonly method: string; readonly code: ErrorCode };
 type Settled = { readonly reply: ResponseFrame; readonly base: EntryBase };
 type Sent = { readonly frame: ResponseFrame; readonly line: string };
@@ -78,7 +78,7 @@ type Context = {
   readonly limits: ServerLimits;
   readonly joined: (socket: Socket, name: string) => string;
   readonly left: (socket: Socket) => void;
-  readonly mayGreet: () => boolean;
+  readonly mayGreet: (name: string) => boolean;
 };
 
 const OVERFLOW: Incoming = { kind: 'overflow' };
@@ -217,7 +217,7 @@ const createRefusalEvents = ({ clock, onEvent }: BridgeServerOptions): RaiseRefu
     if (last !== undefined && now >= last && now - last < REFUSAL_EVENT_MS) return;
     raisedAt.set(code, now);
     try {
-      onEvent({ kind: 'result', time: new Date(now).toISOString(), origin: 'agent', client, method: eventMethod(method), path: null, ok: false, code, changeId: null });
+      onEvent({ kind: 'result', time: new Date(now).toISOString(), origin: 'agent', client, method, path: null, ok: false, code, changeId: null });
     } catch {
       return;
     }
@@ -239,7 +239,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
 
   const record = (base: EntryBase, frame: ResponseFrame): void => options.activity.record(entryFor(options.clock, base, frame));
 
-  const raise = ({ method, code }: Refused): void => raiseRefusal(asker.name, method, code);
+  const raise = ({ method, code }: Refused): void => raiseRefusal(asker.name, eventMethod(method), code);
 
   const clearHelloTimer = (): void => {
     clearTimeout(helloTimer);
@@ -289,7 +289,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
 
   const greet = (incoming: Incoming): void => {
     const verdict = judgeHello(incoming, options.token);
-    if (verdict.kind === 'welcome' && context.mayGreet()) welcome(verdict.id, verdict.name);
+    if (verdict.kind === 'welcome' && context.mayGreet(verdict.name)) welcome(verdict.id, verdict.name);
     else if (verdict.kind === 'welcome') closeWith(failure(verdict.id, 'RATE_LIMITED', HELLOS_MESSAGE), { client: verdict.name, method: HELLO });
     else closeWith(failure(verdict.id, 'UNAUTHORIZED', UNAUTHORIZED_MESSAGE), verdict.base);
   };
@@ -492,9 +492,9 @@ export const createBridgeServer = (options: BridgeServerOptions): BridgeServer =
   const hellos = createWindow(limits.acceptedHellosPerWindow, limits.helloWindowMs, options.clock);
   const raiseRefusal = createRefusalEvents(options);
 
-  const mayGreet = (): boolean => {
+  const mayGreet = (name: string): boolean => {
     if (hellos.take()) return true;
-    raiseRefusal(UNKNOWN_CLIENT, HELLO, 'RATE_LIMITED');
+    raiseRefusal(name, HELLO, 'RATE_LIMITED');
     return false;
   };
 

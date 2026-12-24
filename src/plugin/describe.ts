@@ -47,6 +47,7 @@ const RESULT_WORDS: Readonly<Record<ResultEvent['method'], ResultWords>> = {
   'lessons.remember': (path) => `wrote a lesson ${path}`,
   'lessons.mark': (path) => `marked a lesson ${path}`,
   'lessons.review': () => 'reviewed lessons',
+  hello: () => 'connected',
   unknown: () => 'sent an unknown request',
 };
 
@@ -100,7 +101,10 @@ const placeName = (path: string | null): string => (path === null ? NO_PATH : sh
 export const describeRequest = (event: RequestEvent): string =>
   REQUEST_WORDS[event.method](placeName(event.path), event.heading === null ? null : visible(event.heading));
 
-const describeRefusal = ({ method, code }: ResultEvent): string =>
-  method === 'unknown' ? UNKNOWN_ATTEMPT : `tried to ${ATTEMPT_WORDS[method]}: refused, ${REASON_WORDS[code ?? 'INTERNAL'](method)}`;
+const describeRefusal = ({ client, method, code }: ResultEvent): string => {
+  if (method === 'hello') return `${quoted(client)} was turned away: too many connections in a short time`;
+  if (method === 'unknown') return UNKNOWN_ATTEMPT;
+  return `tried to ${ATTEMPT_WORDS[method]}: refused, ${REASON_WORDS[code ?? 'INTERNAL'](method)}`;
+};
 
 export const describeResult = (event: ResultEvent): string => (event.ok ? RESULT_WORDS[event.method](placeName(event.path)) : describeRefusal(event));

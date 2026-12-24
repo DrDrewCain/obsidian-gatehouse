@@ -27,6 +27,7 @@ export const METHOD_EFFECTS: Readonly<Record<ResultEvent['method'], MethodEffect
   'lessons.remember': 'change',
   'lessons.mark': 'change',
   'lessons.review': 'read',
+  hello: 'none',
   unknown: 'none',
 };
 
@@ -310,6 +311,7 @@ export const createActivity = ({ graph: opening, colourOf, clock, still: startSt
   };
 
   const greet = (event: LiveEvent, now: number): void => {
+    if (event.method === 'hello') return;
     if (event.origin === 'agent' && event.kind === 'request') join(event.client, now);
     const agent = agentOf(event);
     if (agent !== undefined) warm(agent, now);
