@@ -68,7 +68,7 @@ The launcher runs on Node.js 22.12 or newer, which must be on the computer where
 | `list_notes` | Read | Lists notes in path order, a page at a time. |
 | `search_notes` | Read | Finds notes that hold every word of a query in their path or text. |
 | `read_note` | Read | Reads a note, or one section of it. |
-| `open_note` | Read | Shows an existing note in Obsidian. |
+| `open_note` | Read | Shows an existing note in Obsidian, in a tab of its own, and leaves you where you are. |
 | `create_note` | Edit | Creates a new note and the folders it needs. |
 | `append_to_note` | Edit | Adds text at the end of a note. |
 | `insert_after_heading` | Edit | Adds text under a heading of a note. |

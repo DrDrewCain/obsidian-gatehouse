@@ -63,7 +63,6 @@ Not yet checked in the app:
 - pop-out windows
 - very large vaults
 - how the app reports a renamed folder
-- what the app does with the tab Gatehouse keeps for the notes agents open, when the note in it is removed
 
 ## Reporting a problem
 
