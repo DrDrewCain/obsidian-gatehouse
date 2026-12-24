@@ -23,6 +23,10 @@ export const METHOD_EFFECTS: Readonly<Record<ResultEvent['method'], MethodEffect
   'notes.setProperty': 'change',
   'changes.list': 'read',
   'changes.undo': 'change',
+  'lessons.recall': 'read',
+  'lessons.remember': 'change',
+  'lessons.mark': 'change',
+  'lessons.review': 'read',
   unknown: 'none',
 };
 

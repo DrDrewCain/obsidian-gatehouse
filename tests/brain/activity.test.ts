@@ -161,7 +161,7 @@ describe('a result that is ok', () => {
     at(0, result({ method }));
     const seen = watch(activity, 0, 4000);
     const flares = seen.flatMap((frame) => frame.flares);
-    const changes = !['vault.info', 'notes.list', 'notes.search', 'notes.read', 'notes.open', 'changes.list'].includes(method);
+    const changes = !['vault.info', 'notes.list', 'notes.search', 'notes.read', 'notes.open', 'changes.list', 'lessons.recall', 'lessons.review'].includes(method);
     expect(METHOD_EFFECTS[method]).toBe(changes ? 'change' : 'read');
     expect(flares.length > 0).toBe(changes);
     expect(flares.every(({ kind, node, colour }) => kind === 'change' && node === A && colour === AGENT.length)).toBe(true);
