@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { FileSystemAdapter, Menu, Notice, Plugin } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
+import { createBrainView } from '../brain/view';
 import { createDispatcher } from '../core/dispatcher';
 import type { Dispatcher } from '../core/dispatcher';
 import type { LiveEvent } from '../core/events';
@@ -11,10 +12,12 @@ import { LEVELS, LIMITS } from '../shared/protocol';
 import type { BridgeError, Level, UndoResult } from '../shared/protocol';
 import type { Result } from '../shared/result';
 import { launcherPathFor, runtimeDirIn } from '../transport/runtimeDir';
+import { BRAIN_VIEW_TYPE, BrainPane } from './brainPane';
 import { createBridge } from './bridge';
 import type { Bridge, BridgeState } from './bridge';
 import { fanOut } from './fanOut';
-import { createLiveStore } from './liveStore';
+import type { FanOut } from './fanOut';
+import { colourFor, createLiveStore } from './liveStore';
 import type { LiveStore } from './liveStore';
 import { GatehouseLiveView, LIVE_VIEW_TYPE } from './liveView';
 import { createNodeRealPath } from './nodeRealPath';
@@ -25,8 +28,9 @@ import type { GatehouseSettings } from './settings';
 import { GatehouseSettingsTab } from './settingsTab';
 import { clientConfig } from './settingsText';
 import { LEVEL_WORDS, noticesFor, statusText, undoNotice } from './statusBar';
+import { createVaultSource } from './vaultSource';
 
-type Gate = { readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly vaultRoot: string; readonly showStatus: () => void };
+type Gate = { readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void };
 type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
@@ -36,6 +40,7 @@ const UNOPENED_NOTICE = 'Gatehouse: The note could not be opened.';
 const UNCOPIED_NOTICE = 'Gatehouse: The text could not be copied.';
 const UNDO_NAME = 'Undo last agent change';
 const SHOW_NAME = 'Show activity';
+const SHOW_BRAIN_NAME = 'Show brain';
 const CLICKABLE_CLASS = 'mod-clickable';
 const CHANGE_ID_BYTES = 6;
 const CLOCK: Clock = { now: () => Date.now() };
@@ -65,10 +70,19 @@ const copyText = async (text: string): Promise<boolean> => {
   }
 };
 
+const openNote = async (vault: VaultPort, path: string): Promise<void> => {
+  try {
+    await vault.open(path, null);
+  } catch {
+    raiseNotice(UNOPENED_NOTICE);
+  }
+};
+
 const userId = (): number | null => (typeof process.getuid === 'function' ? process.getuid() : null);
 
 export default class GatehousePlugin extends Plugin {
   readonly #saving = createQueue();
+  readonly #showing = createQueue();
   #settings: GatehouseSettings = DEFAULT_SETTINGS;
   #gate: Gate | null = null;
   #unloaded = false;
@@ -87,7 +101,9 @@ export default class GatehousePlugin extends Plugin {
     for (const { id, name, level } of LEVEL_COMMANDS) this.addCommand({ id, name, callback: () => this.#setLevel(gate, level) });
     this.addCommand({ id: 'undo-last-agent-change', name: UNDO_NAME, callback: () => this.#undo(gate, undoLatest) });
     this.addCommand({ id: 'show-activity', name: SHOW_NAME, callback: () => this.#showActivity() });
+    this.addCommand({ id: 'show-brain', name: SHOW_BRAIN_NAME, callback: () => this.#showBrain() });
     this.registerView(LIVE_VIEW_TYPE, (leaf) => this.#createLiveView(gate, leaf));
+    this.registerView(BRAIN_VIEW_TYPE, (leaf) => this.#createBrainPane(gate, leaf));
     this.addSettingTab(this.#createSettingsTab(gate));
     this.app.workspace.onLayoutReady(() => this.#apply(gate));
   }
@@ -97,6 +113,7 @@ export default class GatehousePlugin extends Plugin {
     void this.#gate?.bridge.stop();
     this.#gate?.dispatcher.clear();
     this.app.workspace.detachLeavesOfType(LIVE_VIEW_TYPE);
+    this.app.workspace.detachLeavesOfType(BRAIN_VIEW_TYPE);
   }
 
   #createGate(adapter: FileSystemAdapter): Gate {
@@ -112,6 +129,8 @@ export default class GatehousePlugin extends Plugin {
     const lessonsFolderFrom = (folder: string): string | null => acceptedLessonsFolder(folder, policy(), fs);
     const vault = createObsidianVault(this.app, fs);
     const store = createLiveStore(CLOCK);
+    const events = fanOut<LiveEvent>([store.push]);
+    const clients = fanOut<readonly string[]>([store.setClients]);
     const dispatcher = createDispatcher({
       vault,
       fs,
@@ -121,7 +140,7 @@ export default class GatehousePlugin extends Plugin {
       level,
       pluginVersion: GATEHOUSE_VERSION,
       newId: () => randomBytes(CHANGE_ID_BYTES).toString('hex'),
-      onEvent: fanOut<LiveEvent>([store.push]).send,
+      onEvent: events.send,
     });
     const item = this.addStatusBarItem();
     const showStatus = (): void => {
@@ -132,7 +151,7 @@ export default class GatehousePlugin extends Plugin {
       const notices = noticesFor(level(), before, after);
       before = after;
       showStatus();
-      store.setClients(after.clients);
+      clients.send(after.clients);
       for (const notice of notices) raiseNotice(notice);
     };
     const bridge = createBridge({
@@ -147,7 +166,7 @@ export default class GatehousePlugin extends Plugin {
       clock: CLOCK,
       onState,
     });
-    const gate: Gate = { lessonsFolderFrom, bridge, dispatcher, vault, store, vaultRoot: fs.vaultRoot, showStatus };
+    const gate: Gate = { lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus };
     item.classList.add(CLICKABLE_CLASS);
     item.addEventListener('click', (event) => this.#showMenu(gate, event));
     return gate;
@@ -165,6 +184,7 @@ export default class GatehousePlugin extends Plugin {
     }
     menu.addItem((item) => item.setTitle(UNDO_NAME).onClick(() => this.#undo(gate, undoLatest)));
     menu.addItem((item) => item.setTitle(SHOW_NAME).onClick(() => this.#showActivity()));
+    menu.addItem((item) => item.setTitle(SHOW_BRAIN_NAME).onClick(() => this.#showBrain()));
     menu.showAtMouseEvent(event);
   }
 
@@ -173,13 +193,20 @@ export default class GatehousePlugin extends Plugin {
       store,
       undoableIds: () => undoableIds(dispatcher),
       undo: (changeId) => this.#undo({ dispatcher }, (from) => from.undo(changeId)),
-      open: async (path) => {
-        try {
-          await vault.open(path, null);
-        } catch {
-          raiseNotice(UNOPENED_NOTICE);
-        }
-      },
+      open: (path) => openNote(vault, path),
+    });
+  }
+
+  #createBrainPane({ bridge, events, clients, vault, lessonsFolderFrom }: Gate, leaf: WorkspaceLeaf): BrainPane {
+    return new BrainPane(leaf, {
+      createView: createBrainView,
+      vault: createVaultSource(this.app, () => lessonsFolderFrom(this.#settings.lessonsFolder)),
+      colourOf: colourFor,
+      onEvent: events.add,
+      clients: () => bridge.state().clients,
+      onClients: clients.add,
+      open: (path) => openNote(vault, path),
+      notify: raiseNotice,
     });
   }
 
@@ -196,17 +223,28 @@ export default class GatehousePlugin extends Plugin {
       clientConfig: () => clientConfig(launcherPathFor(runtimeDirIn(homedir())), gate.vaultRoot),
       copy: copyText,
       showActivity: () => this.#showActivity(),
+      showBrain: () => this.#showBrain(),
     });
   }
 
-  async #showActivity(): Promise<void> {
-    if (this.#unloaded) return;
-    const { workspace } = this.app;
-    const shown = workspace.getLeavesOfType(LIVE_VIEW_TYPE)[0];
-    const leaf = shown ?? workspace.getRightLeaf(false);
-    if (leaf === null) return;
-    if (shown === undefined) await leaf.setViewState({ type: LIVE_VIEW_TYPE, active: true });
-    await workspace.revealLeaf(leaf);
+  #showActivity(): Promise<void> {
+    return this.#show(LIVE_VIEW_TYPE, () => this.app.workspace.getRightLeaf(false));
+  }
+
+  #showBrain(): Promise<void> {
+    return this.#show(BRAIN_VIEW_TYPE, () => this.app.workspace.getLeaf('tab'));
+  }
+
+  #show(type: string, newLeaf: () => WorkspaceLeaf | null): Promise<void> {
+    return this.#showing(async () => {
+      if (this.#unloaded) return;
+      const { workspace } = this.app;
+      const shown = workspace.getLeavesOfType(type)[0];
+      const leaf = shown ?? newLeaf();
+      if (leaf === null) return;
+      if (shown === undefined) await leaf.setViewState({ type, active: true });
+      await workspace.revealLeaf(leaf);
+    });
   }
 
   async #undo({ dispatcher }: Pick<Gate, 'dispatcher'>, undo: Undo): Promise<void> {

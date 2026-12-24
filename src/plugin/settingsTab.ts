@@ -20,6 +20,7 @@ export type SettingsTabDeps = {
   readonly clientConfig: () => string;
   readonly copy: (text: string) => Promise<boolean>;
   readonly showActivity: () => Promise<void>;
+  readonly showBrain: () => Promise<void>;
 };
 
 type Leave = () => Promise<void>;
@@ -78,6 +79,10 @@ export class GatehouseSettingsTab extends PluginSettingTab {
       .setName('Live panel')
       .setDesc('Shows who is connected and what each agent does.')
       .addButton((button) => button.setButtonText('Show activity').onClick(() => this.#deps.showActivity()));
+    new Setting(containerEl)
+      .setName('Brain')
+      .setDesc('Draws your notes and lessons in 3D and lights up as agents work.')
+      .addButton((button) => button.setButtonText('Show brain').onClick(() => this.#deps.showBrain()));
   }
 
   override hide(): void {

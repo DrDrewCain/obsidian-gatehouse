@@ -13,6 +13,13 @@ import { descriptorPathFor, launcherPathFor, runtimeDirIn, socketPathFor, vaultK
 import { controlsOf, settingNamed, takeMenus, takeNotices } from '../fakes/obsidian';
 import type { FakeElement } from '../fakes/dom';
 import type { AppControls } from '../fakes/obsidian';
+import { sharedBrains } from './brainStandIn';
+import type { RecordedBrain } from './brainStandIn';
+
+vi.mock('../../src/brain/view', async () => {
+  const standIn = await import('./brainStandIn');
+  return { createBrainView: standIn.sharedBrains.create };
+});
 
 const MANIFEST = { id: 'gatehouse', name: 'Gatehouse', version: '0.0.0', minAppVersion: '0.0.0', author: '', description: '' };
 const UNSUPPORTED_NOTICE = 'Gatehouse: This platform is not supported.';
@@ -32,6 +39,8 @@ const cleanups: (() => Promise<void> | void)[] = [];
 beforeEach(() => {
   takeNotices();
   takeMenus();
+  sharedBrains.brains.splice(0);
+  sharedBrains.failWith(null);
 });
 
 afterEach(async () => {
@@ -130,7 +139,7 @@ describe('the plugin as it loads', () => {
 });
 
 describe('a change of the level', () => {
-  it('has the five commands', async () => {
+  it('has the six commands', async () => {
     const world = await loadAndReady('off');
     expect(world.controls.commands().map(({ id, name }) => [id, name])).toEqual([
       ['turn-off', 'Turn off'],
@@ -138,6 +147,7 @@ describe('a change of the level', () => {
       ['allow-edits', 'Allow edits'],
       ['undo-last-agent-change', 'Undo last agent change'],
       ['show-activity', 'Show activity'],
+      ['show-brain', 'Show brain'],
     ]);
   });
 
@@ -165,6 +175,7 @@ describe('a change of the level', () => {
       ['Edit', false],
       ['Undo last agent change', false],
       ['Show activity', false],
+      ['Show brain', false],
     ]);
     await items[1]?.choose();
     expect(shownText(world)).toBe('Gatehouse: Read');
@@ -235,6 +246,112 @@ describe('the live panel', () => {
     link?.click();
     await vi.waitFor(() => expect(takeNotices()).toEqual(['Gatehouse: The note could not be opened.']));
     expect(world.controls.paths()).toEqual(before);
+  });
+});
+
+const brainOf = async (): Promise<RecordedBrain> => {
+  await vi.waitFor(() => expect(sharedBrains.brains).toHaveLength(1));
+  const [brain] = sharedBrains.brains;
+  if (brain === undefined) throw new Error('no brain');
+  return brain;
+};
+
+describe('the brain', () => {
+  const WAYS: Readonly<Record<string, (world: World) => Promise<void>>> = {
+    'the command': (world) => runCommand(world, 'Show brain'),
+    'the menu of the status bar': async (world) => {
+      world.controls.statusBarItems()[0]?.dispatchEvent(new Event('click'));
+      await takeMenus()[0]?.items.find(({ title }) => title === 'Show brain')?.choose();
+    },
+    'the settings tab': async (world) => {
+      const [tab] = world.controls.settingTabs();
+      if (tab === undefined) throw new Error('no settings tab');
+      tab.display();
+      await settingNamed(tab.containerEl, 'Brain').button?.press();
+    },
+  };
+
+  const placings = (world: World): readonly (readonly [string, string | null])[] =>
+    world.controls
+      .calls()
+      .filter(({ method }) => ['getLeaf', 'getRightLeaf', 'setViewState', 'revealLeaf'].includes(method))
+      .map(({ method, detail }) => [method, detail]);
+
+  it.each(Object.entries(WAYS))('opens as a tab from %s, once, and is only revealed after that', async (_name, show) => {
+    const world = await loadAndReady('off');
+    await show(world);
+    await show(world);
+    expect(placings(world)).toEqual([['getLeaf', '"tab"'], ['setViewState', 'gatehouse-brain'], ['revealLeaf', 'gatehouse-brain'], ['revealLeaf', 'gatehouse-brain']]);
+    expect(world.controls.sideViews()).toHaveLength(1);
+  });
+
+  it('opens once when it is asked for twice at the same moment', async () => {
+    const world = await loadAndReady('off');
+    await Promise.all(Object.values(WAYS).map((show) => show(world)));
+    expect(world.controls.sideViews()).toHaveLength(1);
+  });
+
+  it('shows the vault at rest at level off', async () => {
+    const world = await loadAndReady('off');
+    await runCommand(world, 'Show brain');
+    const { options, clients, pushed } = await brainOf();
+    expect(options.graph.nodes.map(({ id }) => id)).toEqual(['Notes/a.md']);
+    expect([clients, pushed]).toEqual([[[]], []]);
+  });
+
+  it('shows the lessons of the folder in the settings', async () => {
+    const world = makeWorld('off');
+    world.controls.storeData({ level: 'off', lessonsFolder: 'Learned' });
+    world.controls.addNote('Learned/x.md', '---\ngatehouse: lesson\nlevel: 2\n---\n# x\n');
+    await world.plugin.onload();
+    world.controls.readyLayout();
+    await runCommand(world, 'Show brain');
+    const { options } = await brainOf();
+    expect(options.graph.nodes.map(({ id, kind, level }) => [id, kind, level])).toEqual([['Learned/x.md', 'lesson', 2], ['Notes/a.md', 'note', 0]]);
+  });
+
+  it('is told who connects and what each does, in the colour of the live panel', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    await runCommand(world, 'Show brain');
+    const { options, clients, pushed } = await brainOf();
+    expect(await append(world)).toMatchObject({ ok: true });
+    expect(clients).toEqual([[], ['probe']]);
+    expect(pushed.map(({ kind, client, path }) => [kind, client, path])).toEqual([['request', 'probe', 'Notes/a.md'], ['result', 'probe', 'Notes/a.md']]);
+    await runCommand(world, 'Show activity');
+    const dots = world.controls.sideViews().flatMap(({ contentEl }) => contentEl.all('gatehouse-client').flatMap((client) => client.all('gatehouse-dot')));
+    expect(dots.map((dot) => dot.className)).toEqual([`gatehouse-dot gatehouse-colour-${options.colourOf('probe')}`]);
+  });
+
+  it('knows the clients that were there before it opened', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    await append(world);
+    await runCommand(world, 'Show brain');
+    expect((await brainOf()).clients).toEqual([['probe']]);
+  });
+
+  it('opens a note at a click, and says so without making one when the note has gone', async () => {
+    const world = await loadAndReady('off');
+    await runCommand(world, 'Show brain');
+    const { options } = await brainOf();
+    options.onOpen('Notes/a.md');
+    await vi.waitFor(() => expect(world.controls.calls().filter(({ method }) => method === 'openFile').map(({ path }) => path)).toEqual(['Notes/a.md']));
+    world.controls.removeNote('Notes/a.md');
+    const before = world.controls.paths();
+    options.onOpen('Notes/a.md');
+    await vi.waitFor(() => expect(takeNotices()).toEqual(['Gatehouse: The note could not be opened.']));
+    expect(world.controls.paths()).toEqual(before);
+  });
+
+  it('raises one notice when it cannot be drawn, and the rest goes on', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    sharedBrains.failWith(new Error('no WebGL'));
+    await runCommand(world, 'Show brain');
+    await vi.waitFor(() => expect(takeNotices()).toEqual(['Gatehouse: The brain could not be drawn.']));
+    expect(await append(world)).toMatchObject({ ok: true });
+    expect(world.controls.content('Notes/a.md')).toBe('alpha\nbeta\n');
   });
 });
 
@@ -501,6 +618,16 @@ describe('the plugin as it unloads', () => {
     world.plugin.onunload();
     expect(world.controls.sideViews()).toEqual([]);
     await runCommand(world, 'Show activity');
+    expect(world.controls.sideViews()).toEqual([]);
+  });
+
+  it('takes the brain away and disposes of it', async () => {
+    const world = await loadAndReady('off');
+    await runCommand(world, 'Show brain');
+    const brain = await brainOf();
+    world.plugin.onunload();
+    expect([world.controls.sideViews(), brain.disposed, world.controls.listeners()]).toEqual([[], 1, 0]);
+    await runCommand(world, 'Show brain');
     expect(world.controls.sideViews()).toEqual([]);
   });
 

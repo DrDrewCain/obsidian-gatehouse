@@ -168,3 +168,24 @@ p.gatehouse-note {
   user-select: text;
   white-space: pre-wrap;
 }
+
+.workspace-leaf-content[data-type='gatehouse-brain'] .view-content {
+  --brain-font: var(--font-interface);
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+
+.gatehouse-fault {
+  position: absolute;
+  inset: var(--size-4-4) var(--size-4-4) auto;
+  margin: 0;
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  background-color: #05070d;
+  color: #dfe5f2;
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}

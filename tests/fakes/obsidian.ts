@@ -456,6 +456,7 @@ export class WorkspaceLeaf {
     record(store, 'setViewState', null, state.type);
     const create = store.viewCreators.get(state.type);
     if (create === undefined) throw new Error('No view has this type.');
+    await Promise.resolve();
     const view = create(this);
     this.view = view;
     await view.onOpen();
