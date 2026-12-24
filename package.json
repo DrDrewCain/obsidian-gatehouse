@@ -14,16 +14,19 @@
     "check:source": "oxlint -c .oxlintrc.json --type-aware --disable-nested-config --format json src | node scripts/check-source.mjs",
     "test": "vitest run",
     "build": "node build.mjs",
+    "build:brain": "node dev/build-brain.mjs",
     "check:bundles": "node scripts/check-bundles.mjs",
     "check": "pnpm typecheck && pnpm lint && pnpm check:source && pnpm test && pnpm build && pnpm check:bundles"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.11",
+    "@types/three": "0.188.0",
     "esbuild": "^0.28.2",
     "obsidian": "^1.16.0",
     "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2009",
+    "three": "0.188.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
