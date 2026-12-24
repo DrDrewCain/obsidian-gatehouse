@@ -2,7 +2,8 @@ import { ItemView } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { READ_EXTENSIONS } from '../core/pathPolicy';
 import { visible } from './describe';
-import type { FeedLine, LiveClient, LiveStore } from './liveStore';
+import { whoIsHere } from './liveStore';
+import type { FeedLine, LiveClient, LiveSnapshot, LiveStore, Presence } from './liveStore';
 
 export const LIVE_VIEW_TYPE = 'gatehouse-live';
 
@@ -20,7 +21,6 @@ const DISPLAY_TEXT = 'Gatehouse';
 const ICON = 'door-open';
 const REDRAW_MS = 1000;
 const OWN_NAME = 'You';
-const NO_CLIENTS = 'No agent is connected.';
 
 const nothing = (): void => undefined;
 
@@ -51,9 +51,31 @@ const clientItem = (doc: Document, client: LiveClient): HTMLElement => {
   return item;
 };
 
+const goneItem = (doc: Document, { name, colour, text }: Presence['left'][number]): HTMLElement => {
+  const item = element(doc, 'li', 'gatehouse-gone');
+  item.append(dot(doc, colour), element(doc, 'span', 'gatehouse-name', name), element(doc, 'span', 'gatehouse-when', text));
+  return item;
+};
+
 const isNotePath = (path: string): boolean => READ_EXTENSIONS.some((extension) => path.toLowerCase().endsWith(`.${extension}`));
 
+const placeOf = (doc: Document, path: string, open: (path: string) => void): HTMLElement => {
+  const shown = visible(path);
+  if (!isNotePath(path)) return element(doc, 'span', 'gatehouse-place', shown);
+  const place = element(doc, 'span', 'gatehouse-place');
+  place.append(button(doc, 'gatehouse-path', shown, () => open(path)));
+  return place;
+};
+
+const refusedText = (doc: Document, { path, text }: FeedLine, open: (path: string) => void): HTMLElement => {
+  if (path === null) return element(doc, 'span', 'gatehouse-text', text);
+  const whole = element(doc, 'span', 'gatehouse-text');
+  whole.append(element(doc, 'span', 'gatehouse-words', text), placeOf(doc, path, open));
+  return whole;
+};
+
 const lineText = (doc: Document, line: FeedLine, open: (path: string) => void): HTMLElement => {
+  if (!line.ok) return refusedText(doc, line, open);
   const { path, text } = line;
   if (path === null || !isNotePath(path) || !text.endsWith(visible(path))) return element(doc, 'span', 'gatehouse-text', text);
   const shown = visible(path);
@@ -130,7 +152,7 @@ export class GatehouseLiveView extends ItemView {
 
   #draw({ clients, feed }: Regions): void {
     const snapshot = this.#deps.store.snapshot();
-    this.#drawClients(clients, snapshot.clients);
+    this.#drawClients(clients, snapshot);
     this.#drawFeed(feed, snapshot.feed);
     this.#cancelTimer();
     this.#cancelTimer = snapshot.clients.some((client) => client.doing !== null) ? this.#drawAgainLater() : nothing;
@@ -142,10 +164,14 @@ export class GatehouseLiveView extends ItemView {
     return () => win.clearTimeout(timer);
   }
 
-  #drawClients(list: HTMLElement, clients: readonly LiveClient[]): void {
+  #drawClients(list: HTMLElement, snapshot: LiveSnapshot): void {
     const doc = list.ownerDocument;
-    const items = clients.length === 0 ? [element(doc, 'li', 'gatehouse-empty', NO_CLIENTS)] : clients.map((client) => clientItem(doc, client));
-    list.replaceChildren(...items);
+    const { nobody, left } = whoIsHere(snapshot);
+    list.replaceChildren(
+      ...(nobody === null ? [] : [element(doc, 'li', 'gatehouse-empty', nobody)]),
+      ...snapshot.clients.map((client) => clientItem(doc, client)),
+      ...left.map((gone) => goneItem(doc, gone)),
+    );
   }
 
   #drawFeed(list: HTMLElement, feed: readonly FeedLine[]): void {

@@ -1,5 +1,5 @@
-import { FileSystemAdapter, MarkdownView, TFile, TFolder, normalizePath } from 'obsidian';
-import type { App, TAbstractFile } from 'obsidian';
+import { FileSystemAdapter, MarkdownView, TFile, TFolder, View, normalizePath } from 'obsidian';
+import type { App, TAbstractFile, WorkspaceLeaf } from 'obsidian';
 import { READ_EXTENSIONS } from '../core/pathPolicy';
 import type { ModifyOutcome, NoteStat, RealPathPort, VaultPort } from '../core/ports';
 import { isRecord } from '../core/validate';
@@ -92,6 +92,9 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     throw new Error(NO_NOTE);
   };
 
+  const isStillThere = (path: string): boolean =>
+    app.vault.getAbstractFileByPath(path) !== null && fs.locate(diskAdapter().getFullPath(path)).kind !== 'absent';
+
   const viewsShowing = (file: TFile): readonly MarkdownView[] => {
     const views: MarkdownView[] = [];
     app.workspace.iterateAllLeaves((leaf) => {
@@ -106,6 +109,30 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
 
   const makeFolders = async (folders: readonly Place[]): Promise<void> => {
     for (const folder of folders) await app.vault.createFolder(folder.path);
+  };
+
+  const allTabs = (): readonly WorkspaceLeaf[] => {
+    const tabs: WorkspaceLeaf[] = [];
+    app.workspace.iterateAllLeaves((tab) => {
+      tabs.push(tab);
+    });
+    return tabs;
+  };
+
+  let keptTab: WorkspaceLeaf | null = null;
+
+  const ownTab = (): WorkspaceLeaf => {
+    if (keptTab !== null && allTabs().includes(keptTab)) return keptTab;
+    keptTab = app.workspace.getLeaf('tab');
+    return keptTab;
+  };
+
+  const isPersonIn = (tab: WorkspaceLeaf): boolean =>
+    app.workspace.getActiveViewOfType(View)?.leaf === tab || app.workspace.getMostRecentLeaf() === tab;
+
+  const tabForAgent = (): WorkspaceLeaf => {
+    if (keptTab !== null && isPersonIn(keptTab)) keptTab = null;
+    return ownTab();
   };
 
   return {
@@ -145,17 +172,19 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
       return { before, after: await app.vault.read(file) };
     },
     trash: async (path) => {
-      const removed = await app.fileManager.trashFile(noteAt(path));
-      if (!removed) throw new Error(NOT_REMOVED);
+      const answer: unknown = await app.fileManager.trashFile(noteAt(path));
+      if (answer === false || isStillThere(path)) throw new Error(NOT_REMOVED);
     },
     open: async (path, heading) => {
       const file = noteAt(path);
-      const leaf = app.workspace.getLeaf(false);
-      if (heading === null) {
-        await leaf.openFile(file);
-        return;
-      }
-      await leaf.openFile(file, { eState: { subpath: `#${heading}` } });
+      const place = heading === null ? {} : { eState: { subpath: `#${heading}` } };
+      await tabForAgent().openFile(file, { active: false, ...place });
+    },
+    show: async (path) => {
+      const file = noteAt(path);
+      const tab = ownTab();
+      await tab.openFile(file, { active: true });
+      await app.workspace.revealLeaf(tab);
     },
   };
 };

@@ -2,6 +2,10 @@ import { FakeDocument, FakeElement } from './dom';
 
 export type Call = { readonly method: string; readonly path: string | null; readonly detail: string | null };
 
+type TrashAnswer = 'true' | 'nothing' | 'false' | 'kept' | 'rejects';
+
+type Tab = { readonly path: string | null; readonly active: boolean };
+
 export type AppControls = {
   readonly addNote: (path: string, content: string, mtime?: number) => void;
   readonly addFolder: (path: string) => void;
@@ -9,8 +13,13 @@ export type AppControls = {
   readonly storeAs: (vaultPath: string, fullPath: string) => void;
   readonly answerLookup: (asked: string, answeredPath: string) => void;
   readonly showInView: (path: string, typed: string | null) => void;
+  readonly activateTab: (path: string) => void;
+  readonly activateSidebar: () => void;
+  readonly moveToSidebar: (path: string) => void;
+  readonly closeTab: (path: string) => void;
+  readonly tabs: () => readonly Tab[];
   readonly failProcess: (error: Error) => void;
-  readonly answerTrash: (removed: boolean) => void;
+  readonly answerTrash: (answer: TrashAnswer) => void;
   readonly useAdapterOtherThanDisk: () => void;
   readonly removeNote: (path: string) => void;
   readonly renameNote: (from: string, to: string) => void;
@@ -46,9 +55,12 @@ type Store = {
   readonly storedNames: Map<string, string>;
   readonly lookupAnswers: Map<string, string>;
   readonly leaves: WorkspaceLeaf[];
+  activeLeaf: WorkspaceLeaf | null;
+  recentLeaf: WorkspaceLeaf | null;
+  readonly sidebar: Set<WorkspaceLeaf>;
   basePath: string;
   processFailure: Error | null;
-  trashRemoves: boolean;
+  trashAnswer: TrashAnswer;
   clock: number;
   data: unknown;
   dataHeld: Promise<void>;
@@ -388,11 +400,14 @@ export class FileManager {
     rewrite(this.#store, file, joinFrontMatter(properties, body));
   }
 
-  async trashFile(file: TAbstractFile): Promise<boolean> {
+  async trashFile(file: TAbstractFile): Promise<boolean | undefined> {
+    const { trashAnswer } = this.#store;
     record(this.#store, 'trashFile', file.path);
-    if (!this.#store.trashRemoves) return false;
+    if (trashAnswer === 'rejects') throw new Error('The stand-in could not move the file.');
+    if (trashAnswer === 'false') return false;
+    if (trashAnswer === 'kept') return true;
     detach(this.#store, file);
-    return true;
+    return trashAnswer === 'true' ? true : undefined;
   }
 
   async createNewNote(): Promise<TFile> {
@@ -401,22 +416,29 @@ export class FileManager {
   }
 }
 
-class EmptyView {
-  getViewType(): string {
-    return 'empty';
-  }
-}
-
-export class MarkdownView {
+export class View {
   leaf: WorkspaceLeaf;
-  file: TFile | null = null;
-  typed: string | null = null;
 
   constructor(leaf: WorkspaceLeaf) {
     this.leaf = leaf;
   }
 
   getViewType(): string {
+    return '';
+  }
+}
+
+class EmptyView extends View {
+  override getViewType(): string {
+    return 'empty';
+  }
+}
+
+export class MarkdownView extends View {
+  file: TFile | null = null;
+  typed: string | null = null;
+
+  override getViewType(): string {
     return 'markdown';
   }
 
@@ -430,6 +452,11 @@ export class MarkdownView {
   }
 }
 
+const activate = (store: Store, leaf: WorkspaceLeaf): void => {
+  store.activeLeaf = leaf;
+  if (!store.sidebar.has(leaf)) store.recentLeaf = leaf;
+};
+
 const leafStores = new WeakMap<WorkspaceLeaf, Store>();
 
 const storeOfLeaf = (leaf: WorkspaceLeaf): Store => {
@@ -439,10 +466,17 @@ const storeOfLeaf = (leaf: WorkspaceLeaf): Store => {
 };
 
 export class WorkspaceLeaf {
-  view: MarkdownView | ItemView | EmptyView = new EmptyView();
+  view: MarkdownView | ItemView | EmptyView = new EmptyView(this);
 
   constructor(store: Store) {
     leafStores.set(this, store);
+  }
+
+  detach(): void {
+    const store = storeOfLeaf(this);
+    store.leaves.splice(store.leaves.indexOf(this), 1);
+    if (store.activeLeaf === this) store.activeLeaf = null;
+    if (store.recentLeaf === this) store.recentLeaf = null;
   }
 
   async openFile(file: TFile, openState?: Record<string, unknown>): Promise<void> {
@@ -451,6 +485,7 @@ export class WorkspaceLeaf {
     const view = new MarkdownView(this);
     view.file = heldFile(store, file);
     this.view = view;
+    if (openState?.['active'] !== false) activate(store, this);
   }
 
   async setViewState(state: { readonly type: string }): Promise<void> {
@@ -465,17 +500,8 @@ export class WorkspaceLeaf {
   }
 }
 
-export class ItemView {
-  leaf: WorkspaceLeaf;
+export class ItemView extends View {
   readonly contentEl: FakeElement = new FakeDocument().createElement('div');
-
-  constructor(leaf: WorkspaceLeaf) {
-    this.leaf = leaf;
-  }
-
-  getViewType(): string {
-    return '';
-  }
 
   async onOpen(): Promise<void> {
     return undefined;
@@ -497,6 +523,8 @@ export class Workspace {
 
   getLeaf(newLeaf?: boolean | 'tab' | 'split' | 'window'): WorkspaceLeaf {
     record(this.#store, 'getLeaf', null, JSON.stringify(newLeaf ?? null));
+    const { activeLeaf } = this.#store;
+    if (newLeaf !== true && typeof newLeaf !== 'string' && activeLeaf !== null) return activeLeaf;
     const leaf = new WorkspaceLeaf(this.#store);
     this.#store.leaves.push(leaf);
     return leaf;
@@ -504,6 +532,15 @@ export class Workspace {
 
   getActiveFile(): TFile | null {
     return this.#store.activeFile;
+  }
+
+  getActiveViewOfType<T extends View>(type: abstract new (leaf: WorkspaceLeaf) => T): T | null {
+    const view = this.#store.activeLeaf?.view;
+    return view instanceof type ? view : null;
+  }
+
+  getMostRecentLeaf(): WorkspaceLeaf | null {
+    return this.#store.recentLeaf;
   }
 
   onLayoutReady(callback: () => unknown): void {
@@ -523,6 +560,7 @@ export class Workspace {
     record(this.#store, 'getRightLeaf', null, String(split));
     const leaf = new WorkspaceLeaf(this.#store);
     this.#store.leaves.push(leaf);
+    this.#store.sidebar.add(leaf);
     return leaf;
   }
 
@@ -553,9 +591,12 @@ const createStore = (): Store => ({
   storedNames: new Map(),
   lookupAnswers: new Map(),
   leaves: [],
+  activeLeaf: null,
+  recentLeaf: null,
+  sidebar: new Set(),
   basePath: DEFAULT_BASE_PATH,
   processFailure: null,
-  trashRemoves: true,
+  trashAnswer: 'true',
   clock: 0,
   data: null,
   dataHeld: Promise.resolve(),
@@ -617,6 +658,14 @@ const showPath = (store: Store, path: string, typed: string | null): void => {
   store.leaves.push(leaf);
 };
 
+const pathShownIn = (leaf: WorkspaceLeaf): string | null => (leaf.view instanceof MarkdownView ? (leaf.view.file?.path ?? null) : null);
+
+const tabShowing = (store: Store, path: string): WorkspaceLeaf => {
+  const leaf = store.leaves.find((candidate) => pathShownIn(candidate) === path);
+  if (leaf === undefined) throw new Error('The stand-in has no tab that shows that path.');
+  return leaf;
+};
+
 const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppControls => ({
   addNote: (path, content, mtime = 1) => addNotePath(store, vault, path, content, mtime),
   addFolder: (path) => addFolderPath(store, vault, path),
@@ -630,11 +679,27 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
     store.lookupAnswers.set(asked, answeredPath);
   },
   showInView: (path, typed) => showPath(store, path, typed),
+  activateTab: (path) => {
+    activate(store, tabShowing(store, path));
+  },
+  activateSidebar: () => {
+    const leaf = new WorkspaceLeaf(store);
+    store.sidebar.add(leaf);
+    store.leaves.push(leaf);
+    activate(store, leaf);
+  },
+  moveToSidebar: (path) => {
+    const leaf = tabShowing(store, path);
+    store.sidebar.add(leaf);
+    if (store.recentLeaf === leaf) store.recentLeaf = null;
+  },
+  closeTab: (path) => tabShowing(store, path).detach(),
+  tabs: () => store.leaves.filter((leaf) => !store.sidebar.has(leaf)).map((leaf) => ({ path: pathShownIn(leaf), active: leaf === store.activeLeaf })),
   failProcess: (error) => {
     store.processFailure = error;
   },
-  answerTrash: (removed) => {
-    store.trashRemoves = removed;
+  answerTrash: (answer) => {
+    store.trashAnswer = answer;
   },
   useAdapterOtherThanDisk: () => {
     vault.adapter = new OtherAdapter();

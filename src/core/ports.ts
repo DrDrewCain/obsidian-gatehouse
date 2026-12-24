@@ -24,4 +24,5 @@ export type VaultPort = {
   readonly setProperty: (path: string, key: string, value: PropertyValue) => Promise<ModifyOutcome>;
   readonly trash: (path: string) => Promise<void>;
   readonly open: (path: string, heading: string | null) => Promise<void>;
+  readonly show: (path: string) => Promise<void>;
 };

@@ -20,6 +20,7 @@
 }
 
 .gatehouse-client,
+.gatehouse-gone,
 .gatehouse-line {
   display: flex;
   align-items: baseline;
@@ -28,8 +29,13 @@
   padding: var(--size-4-1) 0;
 }
 
-.gatehouse-client {
+.gatehouse-client,
+.gatehouse-gone {
   flex-wrap: wrap;
+}
+
+.gatehouse-gone {
+  opacity: 0.6;
 }
 
 .gatehouse-line {
@@ -41,6 +47,7 @@
   width: 0.6em;
   height: 0.6em;
   border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--background-modifier-border);
 }
 
 .gatehouse-name {
@@ -58,6 +65,10 @@
 
 .gatehouse-words {
   white-space: pre-wrap;
+}
+
+.gatehouse-place {
+  display: block;
 }
 
 .gatehouse-doing,
@@ -103,35 +114,35 @@
 }
 
 .gatehouse-colour-0 {
-  background-color: var(--color-red);
+  background-color: #ff9d3c;
 }
 
 .gatehouse-colour-1 {
-  background-color: var(--color-orange);
+  background-color: #2fd0ff;
 }
 
 .gatehouse-colour-2 {
-  background-color: var(--color-yellow);
+  background-color: #b77bff;
 }
 
 .gatehouse-colour-3 {
-  background-color: var(--color-green);
+  background-color: #8fe04a;
 }
 
 .gatehouse-colour-4 {
-  background-color: var(--color-cyan);
+  background-color: #ff74c4;
 }
 
 .gatehouse-colour-5 {
-  background-color: var(--color-blue);
+  background-color: #ffe04d;
 }
 
 .gatehouse-colour-6 {
-  background-color: var(--color-purple);
+  background-color: #4de0b0;
 }
 
 .gatehouse-colour-7 {
-  background-color: var(--color-pink);
+  background-color: #7d9bff;
 }
 
 .gatehouse-note,

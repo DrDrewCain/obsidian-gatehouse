@@ -157,8 +157,8 @@ describe('the plugin as it loads', () => {
     const client = clientOf(world);
     expect(await client.call('vault.info', {})).toMatchObject({ ok: true, value: { vaultName: 'Stand-in vault', level: 'read', pluginVersion: '0.0.0', noteCount: 1 } });
     expect(await client.call('notes.read', { path: '.obsidian/app.json' })).toMatchObject({ ok: false, error: { error: { code: 'FORBIDDEN_PATH' } } });
-    expect(shownText(world)).toBe('Gatehouse: Read · probe');
-    expect(takeNotices()).toEqual(['Gatehouse: probe connected (Read)']);
+    expect(shownText(world)).toBe('Gatehouse: Read · “probe”');
+    expect(takeNotices()).toEqual(['Gatehouse: “probe” connected (Read)']);
   });
 });
 
@@ -454,7 +454,7 @@ describe('the live panel', () => {
     const client = clientOf(world);
     const replies = await Promise.all(Array.from({ length: 60 }, () => client.call('vault.info', {})));
     expect(replies.filter((reply) => !reply.ok).length).toBeGreaterThan(10);
-    const refusals = drawn(world, 'gatehouse-text').filter((text) => text === 'was refused: RATE_LIMITED').length;
+    const refusals = drawn(world, 'gatehouse-text').filter((text) => text === 'tried to look at the vault: refused, there were too many requests at once').length;
     expect([1, 2]).toContain(refusals);
   });
 
@@ -480,6 +480,21 @@ describe('the live panel', () => {
     expect(world.controls.content('Notes/a.md')).toBe('alpha\n');
     expect(drawn(world, 'gatehouse-text')).toEqual(['undid a change to Notes/a.md', 'added to Notes/a.md']);
     expect(drawn(world, 'gatehouse-undo')).toEqual([]);
+  });
+
+  it('leaves the tab of the person alone when a client opens a note, and comes to the front at a click of the person', async () => {
+    const world = await loadAndReady('read');
+    world.controls.addNote('Notes/mine.md', 'mine');
+    world.controls.showInView('Notes/mine.md', null);
+    world.controls.activateTab('Notes/mine.md');
+    const noteTabs = () => world.controls.tabs().filter(({ path }) => path !== null);
+    await running(world);
+    await clientOf(world).call('notes.open', { path: 'Notes/a.md' });
+    expect(noteTabs()).toEqual([{ path: 'Notes/mine.md', active: true }, { path: 'Notes/a.md', active: false }]);
+    await runCommand(world, 'Show activity');
+    drawn(world, 'gatehouse-path');
+    panelOf(world).all('gatehouse-path')[0]?.click();
+    await vi.waitFor(() => expect(noteTabs()).toEqual([{ path: 'Notes/mine.md', active: false }, { path: 'Notes/a.md', active: true }]));
   });
 
   it('opens the note of a line, and says so when the note has gone', async () => {

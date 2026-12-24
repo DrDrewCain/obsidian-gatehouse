@@ -99,6 +99,11 @@ export const createFakeVault = (initial: Readonly<Record<string, string>>, clock
       fileAt(path);
       openedNotes.push(heading === null ? path : `${path}#${heading}`);
     },
+    show: async (path) => {
+      record('show');
+      fileAt(path);
+      openedNotes.push(path);
+    },
     contents: () => Object.fromEntries([...files.entries()].map(([path, file]) => [path, file.content])),
     calls: () => [...called],
     opened: () => [...openedNotes],

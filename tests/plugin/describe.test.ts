@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { RequestEvent } from '../../src/core/events';
 import { describeRequest, describeResult, visible } from '../../src/plugin/describe';
+import { ERROR_CODES } from '../../src/shared/protocol';
+import type { ErrorCode } from '../../src/shared/protocol';
 import { requestEvent, resultEvent } from './liveEvents';
 
 const RIGHT_TO_LEFT_OVERRIDE = String.fromCodePoint(0x202e);
@@ -33,9 +35,6 @@ describe('the words for an event', () => {
     expect(describeResult(resultEvent({ method, path }))).toBe(result);
   });
 
-  it('name the code of a refusal', () => {
-    expect(describeResult(resultEvent({ ok: false, code: 'FORBIDDEN_PATH', path: null }))).toBe('was refused: FORBIDDEN_PATH');
-  });
 
   it('say a note where there is no path', () => {
     expect(describeResult(resultEvent({ path: null }))).toBe('read a note');
@@ -49,6 +48,77 @@ describe('the words for an event', () => {
   });
 });
 
+const REASONS: Readonly<Record<ErrorCode, string>> = {
+  BAD_REQUEST: 'Gatehouse could not make sense of the request',
+  UNAUTHORIZED: 'the agent has not shown that it may connect',
+  LEVEL_TOO_LOW: 'the level you have set does not allow it',
+  FORBIDDEN_PATH: 'agents may not do that at that path',
+  NOT_FOUND: 'what it was looking for is not there',
+  ALREADY_EXISTS: 'there is already something at that path',
+  CONFLICT: 'it was already done or does not fit the note as it stands',
+  TOO_LARGE: 'there was too much text',
+  RATE_LIMITED: 'there were too many requests at once',
+  INTERNAL: 'something went wrong inside Gatehouse',
+};
+
+const ATTEMPTS: readonly (readonly [RequestEvent['method'], string])[] = [
+  ['vault.info', 'tried to look at the vault'],
+  ['notes.list', 'tried to list notes'],
+  ['notes.search', 'tried to search'],
+  ['notes.read', 'tried to read a note'],
+  ['notes.open', 'tried to open a note'],
+  ['notes.create', 'tried to create a note'],
+  ['notes.append', 'tried to add to a note'],
+  ['notes.insertAfterHeading', 'tried to add to a note'],
+  ['notes.replace', 'tried to change a note'],
+  ['notes.setProperty', 'tried to set a property on a note'],
+  ['changes.list', 'tried to list changes'],
+  ['changes.undo', 'tried to undo a change'],
+  ['lessons.recall', 'tried to recall lessons'],
+  ['lessons.remember', 'tried to write a lesson'],
+  ['lessons.mark', 'tried to mark a lesson'],
+  ['lessons.review', 'tried to review lessons'],
+];
+
+describe('the words for a refusal', () => {
+  it.each(ERROR_CODES)('give the reason for %s without the code', (code) => {
+    const text = describeResult(resultEvent({ ok: false, code }));
+    expect(text).toBe(`tried to read a note: refused, ${REASONS[code]}`);
+    expect(text).not.toContain(code);
+    expect(text).not.toMatch(/[-\u2013\u2014!]/u);
+  });
+
+  it.each(ATTEMPTS)('say for %s that it "%s"', (method, attempt) => {
+    expect(describeResult(resultEvent({ ok: false, code: 'NOT_FOUND', method }))).toBe(`${attempt}: refused, ${REASONS.NOT_FOUND}`);
+  });
+
+  it('say that a lesson was already marked', () => {
+    expect(describeResult(resultEvent({ ok: false, code: 'CONFLICT', method: 'lessons.mark' }))).toBe(
+      'tried to mark a lesson: refused, it was already marked or does not fit the note as it stands',
+    );
+  });
+
+  it('are the same with a path and without one', () => {
+    const refused = { ok: false, code: 'LEVEL_TOO_LOW' } as const;
+    expect(describeResult(resultEvent({ ...refused, path: null }))).toBe(describeResult(resultEvent(refused)));
+  });
+
+  it('say so when Gatehouse does not know what was tried', () => {
+    expect(describeResult(resultEvent({ ok: false, code: 'BAD_REQUEST', method: 'unknown', path: null }))).toBe('tried something Gatehouse does not know');
+  });
+
+  it('do not leave out the reason when no code came', () => {
+    expect(describeResult(resultEvent({ ok: false, code: null }))).toBe(`tried to read a note: refused, ${REASONS.INTERNAL}`);
+  });
+});
+
+describe('a path with a character of no width', () => {
+  it('does not show as the path of another note', () => {
+    const path = `Notes/Plan${String.fromCodePoint(0x200b)}.md`;
+    expect(describeResult(resultEvent({ method: 'notes.create', path }))).toBe('created Notes/Plan<U+200B>.md');
+  });
+});
+
 describe('visible', () => {
   it.each([
     [0x202e, '<U+202E>'],
@@ -56,14 +126,50 @@ describe('visible', () => {
     [0x0a, '<U+000A>'],
     [0x2028, '<U+2028>'],
     [0x61c, '<U+061C>'],
+    [0x200b, '<U+200B>'],
+    [0x200c, '<U+200C>'],
+    [0x200d, '<U+200D>'],
+    [0x2060, '<U+2060>'],
+    [0xad, '<U+00AD>'],
+    [0xfeff, '<U+FEFF>'],
+    [0x180e, '<U+180E>'],
   ])('writes the character %i as %s', (code, shown) => {
     expect(visible(`a${String.fromCodePoint(code)}b`)).toBe(`a${shown}b`);
   });
 
+  it('leaves a gear with its variation selector as it is', () => {
+    const gear = String.fromCodePoint(0x2699, 0xfe0f);
+    expect(visible(gear)).toBe(gear);
+  });
+
   it.each([
-    ['a gear with its variation selector', String.fromCodePoint(0x2699, 0xfe0f)],
     ['three emoji joined into one', String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)],
+    ['a joined emoji with a skin tone', String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)],
+    ['a joined emoji with a variation selector', String.fromCodePoint(0x2764, 0xfe0f, 0x200d, 0x1f525)],
   ])('leaves %s as it is', (_name, text) => {
     expect(visible(text)).toBe(text);
+  });
+
+  it('shows a family emoji in the name of a note whole', () => {
+    const path = `Notes/${String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)}.md`;
+    expect(describeResult(resultEvent({ method: 'notes.create', path }))).toBe(`created ${path}`);
+  });
+
+  it.each([
+    ['before a full stop', ['Plan', '.md']],
+    ['between letters', ['a', 'b']],
+    ['between digits', ['1', '2']],
+    ['at the start, before an emoji', ['', String.fromCodePoint(0x1f467)]],
+    ['at the end, after an emoji', [String.fromCodePoint(0x1f467), '']],
+    ['between an emoji and a letter', [String.fromCodePoint(0x1f467), 'a']],
+    ['between a letter and an emoji', ['a', String.fromCodePoint(0x1f467)]],
+    ['between a letter with a variation selector and an emoji', [`a${String.fromCodePoint(0xfe0f)}`, String.fromCodePoint(0x1f467)]],
+  ])('writes a joiner %s as a code', (_name, around) => {
+    expect(visible(around.join(String.fromCodePoint(0x200d)))).toBe(around.join('<U+200D>'));
+  });
+
+  it('writes each of two joiners in a row between emoji as a code', () => {
+    const child = String.fromCodePoint(0x1f467);
+    expect(visible(`${child}${String.fromCodePoint(0x200d, 0x200d)}${child}`)).toBe(`${child}<U+200D><U+200D>${child}`);
   });
 });

@@ -77,7 +77,7 @@ const copyText = async (text: string): Promise<boolean> => {
 
 const openNote = async (vault: VaultPort, path: string): Promise<void> => {
   try {
-    await vault.open(path, null);
+    await vault.show(path);
   } catch {
     raiseNotice(UNOPENED_NOTICE);
   }
