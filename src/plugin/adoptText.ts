@@ -1,3 +1,4 @@
+import type { Unadopted } from '../core/dispatcher';
 import { givenStatement } from '../core/lessons';
 import type { Lesson } from '../core/lessons';
 import { cutText } from '../core/search';
@@ -52,10 +53,10 @@ export const adoptionLines = (lesson: Lesson, isLesson: (path: string) => boolea
   ...(lesson.confirmed ? [own(CONFIRMED_LINE)] : []),
 ];
 
-const unadoptedText = (count: number): string =>
+const countedText = (count: number, atLeast: string): string =>
   count === 1
-    ? '1 note in this folder is not adopted as a lesson, and agents are not given it.'
-    : `${count} notes in this folder are not adopted as lessons, and agents are not given them.`;
+    ? `${atLeast}1 note in this folder is not adopted as a lesson, and agents are not given it.`
+    : `${atLeast}${count} notes in this folder are not adopted as lessons, and agents are not given them.`;
 
-export const unadoptedNotes = (count: number): readonly ListNote[] =>
-  count === 0 ? [] : [{ text: `${unadoptedText(count)} ${HOW_TO_ADOPT}`, entries: [] }];
+export const unadoptedNotes = ({ count, isWhole }: Unadopted): readonly ListNote[] =>
+  count === 0 ? [] : [{ text: `${countedText(count, isWhole ? '' : 'At least ')} ${HOW_TO_ADOPT}`, entries: [] }];

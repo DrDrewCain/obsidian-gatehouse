@@ -294,15 +294,15 @@ describe('a write that is not a lesson method\'s own', () => {
 describe('the count of the notes that are not adopted', () => {
   it('is of the notes in the folder that read as lessons', async () => {
     const world = createWorld({ notes: { 'Lessons/a.md': FORGED, 'Lessons/Sub/b.md': FORGED, 'Lessons/c.md': '# c\n', 'Lessons/d.md': FORGED, 'Notes/e.md': FORGED }, adopted: ['Lessons/d.md'] });
-    expect(await world.dispatcher.unadopted()).toBe(2);
+    expect(await world.dispatcher.unadopted()).toEqual({ count: 2, isWhole: true });
     world.state.lessonsFolder = null;
-    expect(await world.dispatcher.unadopted()).toBe(0);
+    expect(await world.dispatcher.unadopted()).toEqual({ count: 0, isWhole: true });
   });
 
   it('keeps to the bounds of a visit', async () => {
     const notes = Object.fromEntries(Array.from({ length: LIMITS.lessonMaxNotes + 5 }, (_entry, index) => [`Lessons/${index}.md`, FORGED]));
-    expect(await createWorld({ notes, adopted: [] }).dispatcher.unadopted()).toBe(LIMITS.lessonMaxNotes);
+    expect(await createWorld({ notes, adopted: [] }).dispatcher.unadopted()).toEqual({ count: LIMITS.lessonMaxNotes, isWhole: false });
     const slow = createWorld({ notes, adopted: [], readMs: LIMITS.lessonBudgetMs / 4 });
-    expect(await slow.dispatcher.unadopted()).toBe(4);
+    expect(await slow.dispatcher.unadopted()).toEqual({ count: 4, isWhole: false });
   });
 });

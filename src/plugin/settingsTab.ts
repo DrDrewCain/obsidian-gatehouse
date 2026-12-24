@@ -1,5 +1,6 @@
 import { PluginSettingTab, Setting } from 'obsidian';
 import type { App, Plugin, TextAreaComponent, TextComponent } from 'obsidian';
+import type { Unadopted } from '../core/dispatcher';
 import { LEVELS } from '../shared/protocol';
 import type { Level } from '../shared/protocol';
 import { unadoptedNotes } from './adoptText';
@@ -16,7 +17,7 @@ export type SettingsTabDeps = {
   readonly setList: (list: SettingsList, entries: readonly string[]) => Promise<void>;
   readonly setLessonsFolder: (folder: string) => Promise<void>;
   readonly acceptsLessonsFolder: (folder: string) => boolean;
-  readonly unadoptedLessons: () => Promise<number>;
+  readonly unadoptedLessons: () => Promise<Unadopted>;
   readonly listContext: () => ListContext;
   readonly command: () => string;
   readonly clientConfig: () => string;
@@ -166,8 +167,8 @@ export class GatehouseSettingsTab extends PluginSettingTab {
       const turn = asked;
       unadopted.replaceChildren();
       if (parseFolder(text) !== this.#deps.settings().lessonsFolder) return;
-      const count = await this.#deps.unadoptedLessons();
-      if (turn === asked) drawNotes(unadopted, unadoptedNotes(count));
+      const unadoptedCount = await this.#deps.unadoptedLessons();
+      if (turn === asked) drawNotes(unadopted, unadoptedNotes(unadoptedCount));
     };
     const showNotes = (text: string): void => {
       drawNotes(region, notesUnderLessonsFolder(text, this.#deps.acceptsLessonsFolder(parseFolder(text)), this.#deps.listContext().folderPaths));

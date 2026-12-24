@@ -78,12 +78,13 @@ export type DispatcherDeps = {
 };
 export type Handled = { readonly outcome: Result<unknown, BridgeError>; readonly path: string | null; readonly changeId: string | null };
 export type Asker = { readonly name: string; readonly session: string };
+export type Unadopted = { readonly count: number; readonly isWhole: boolean };
 export type Dispatcher = {
   readonly handle: (asker: Asker, method: string, params: unknown) => Promise<Handled>;
   readonly changes: (limit: number) => readonly ChangeSummary[];
   readonly undo: (id: string) => Promise<Result<UndoResult, BridgeError>>;
   readonly undoLatest: () => Promise<Result<UndoResult, BridgeError>>;
-  readonly unadopted: () => Promise<number>;
+  readonly unadopted: () => Promise<Unadopted>;
   readonly clear: () => void;
 };
 
@@ -480,14 +481,14 @@ const reviewLessons = async (context: Context, folder: string, policy: PathPolic
   return answer(ok({ groups: groups.slice(0, params.limit ?? LIMITS.lessonReviewDefault), nextLevel: level + 1, truncated: stopped || truncated }));
 };
 
-const countUnadopted = async (deps: DispatcherDeps): Promise<number> => {
+const countUnadopted = async (deps: DispatcherDeps): Promise<Unadopted> => {
   const folder = deps.lessonsFolder();
-  if (folder === null) return 0;
+  if (folder === null) return { count: 0, isWhole: true };
   let count = 0;
-  await visitLessons(deps, { folder, isAdopted: (path) => !deps.adopted.has(path) }, deps.policy(), deps.clock.now(), () => {
+  const stopped = await visitLessons(deps, { folder, isAdopted: (path) => !deps.adopted.has(path) }, deps.policy(), deps.clock.now(), () => {
     count += 1;
   });
-  return count;
+  return { count, isWhole: !stopped };
 };
 
 const checkSources = ({ deps }: Context, sources: readonly string[]): Result<readonly string[], BridgeError> => {

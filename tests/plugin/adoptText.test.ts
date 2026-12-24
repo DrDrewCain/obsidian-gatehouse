@@ -95,6 +95,15 @@ describe('the line about notes that are not adopted', () => {
     { count: 1, texts: ['1 note in this folder is not adopted as a lesson, and agents are not given it. To adopt one, open it and run "Gatehouse: Adopt this note as a lesson".'] },
     { count: 2, texts: ['2 notes in this folder are not adopted as lessons, and agents are not given them. To adopt one, open it and run "Gatehouse: Adopt this note as a lesson".'] },
   ])('for $count', ({ count, texts }) => {
-    expect(unadoptedNotes(count)).toEqual(texts.map((text) => ({ text, entries: [] })));
+    expect(unadoptedNotes({ count, isWhole: true })).toEqual(texts.map((text) => ({ text, entries: [] })));
+  });
+
+  it.each([
+    { count: 0, starts: [] },
+    { count: 1, starts: ['At least 1 note in this folder is not adopted'] },
+    { count: 7, starts: ['At least 7 notes in this folder are not adopted'] },
+  ])('says at least for $count when the count stopped early', ({ count, starts }) => {
+    const texts = unadoptedNotes({ count, isWhole: false }).map(({ text }) => text);
+    expect(texts.map((text, index) => text.slice(0, starts[index]?.length))).toEqual(starts);
   });
 });

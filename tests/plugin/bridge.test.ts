@@ -60,7 +60,7 @@ const stubDispatcher = (handle: Dispatcher['handle'] = () => Promise.resolve(ans
   changes: () => [],
   undo: () => Promise.resolve(err({ code: 'NOT_FOUND', message: 'none' })),
   undoLatest: () => Promise.resolve(err({ code: 'NOT_FOUND', message: 'none' })),
-  unadopted: () => Promise.resolve(0),
+  unadopted: () => Promise.resolve({ count: 0, isWhole: true }),
   clear: () => undefined,
 });
 
