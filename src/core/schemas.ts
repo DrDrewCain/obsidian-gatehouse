@@ -1,4 +1,4 @@
-import { LIMITS, METHODS, PROTOCOL_VERSION, VERDICTS } from '../shared/protocol';
+import { CHANGE_ID_LENGTH, LIMITS, METHODS, PROTOCOL_VERSION, VERDICTS } from '../shared/protocol';
 import type {
   AppendParams,
   BridgeError,
@@ -52,7 +52,6 @@ const MAX_REQUEST_ID = 2147483647;
 const MAX_METHOD_LENGTH = 64;
 const TOKEN_HEX_LENGTH = 64;
 const SHA256_HEX_LENGTH = 64;
-const CHANGE_ID_HEX_LENGTH = 12;
 const FRAME_AT = 'request';
 const PARAMS_AT = 'params';
 const NOT_WHITESPACE = /\S/u;
@@ -81,7 +80,7 @@ const optionalField = <T>(fields: Fields, key: string, validator: Validator<T>):
 const pathText = text(1, LIMITS.maxPathLength);
 const headingText = text(1, LIMITS.maxHeadingLength);
 const sha256 = hex(SHA256_HEX_LENGTH);
-const changeId = hex(CHANGE_ID_HEX_LENGTH);
+const changeId = hex(CHANGE_ID_LENGTH);
 const position = oneOf(['start', 'end']);
 const verdict = oneOf(VERDICTS);
 const sourcePaths = listOf(pathText, LIMITS.lessonSourcesMax, LIMITS.lessonSourcesMin);

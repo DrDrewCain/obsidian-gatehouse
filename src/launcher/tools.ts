@@ -1,4 +1,4 @@
-import { LIMITS, VERDICTS } from '../shared/protocol';
+import { CHANGE_ID_LENGTH, LIMITS, VERDICTS } from '../shared/protocol';
 import type { JsonSchema, ToolAnnotations, ToolDefinition } from './mcpServer';
 
 export const BRIDGE_UNAVAILABLE_TEXT =
@@ -25,8 +25,7 @@ const ADDS: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, ide
 const CHANGES: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 
 const SHA256_PATTERN = '^[0-9a-fA-F]{64}$';
-const CHANGE_ID_PATTERN = '^[0-9a-fA-F]{12}$';
-const CHANGE_ID_LENGTH = 12;
+const CHANGE_ID_PATTERN = `^[0-9a-fA-F]{${CHANGE_ID_LENGTH}}$`;
 const SHA256_LENGTH = 64;
 
 const text = (description: string, minLength: number, maxLength?: number): JsonSchema => ({

@@ -7,7 +7,7 @@ import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asker, Handled } from '../../src/core/dispatcher';
 import type { Clock } from '../../src/core/ports';
-import { INTERNAL_MESSAGE, LIMITS } from '../../src/shared/protocol';
+import { INTERNAL_MESSAGE, LIMITS, SESSION_ID_LENGTH } from '../../src/shared/protocol';
 import type { BridgeError, ErrorCode, Level } from '../../src/shared/protocol';
 import { err, ok } from '../../src/shared/result';
 import type { Result } from '../../src/shared/result';
@@ -808,8 +808,8 @@ describe('requests after hello', () => {
       expect(dispatcher.sessions).toHaveLength(turn * 2);
     }
     const [first, second, third, fourth] = dispatcher.sessions;
-    expect(first).toMatch(/^[0-9a-f]{12}$/u);
-    expect(third).toMatch(/^[0-9a-f]{12}$/u);
+    expect(first).toMatch(/^[0-9a-f]+$/u);
+    expect(dispatcher.sessions.map((session) => session.length)).toEqual(Array.from({ length: 4 }, () => SESSION_ID_LENGTH));
     expect([second, fourth]).toEqual([first, third]);
     expect(third).not.toBe(first);
     for (const session of dispatcher.sessions) expect(TOKEN).not.toContain(session);

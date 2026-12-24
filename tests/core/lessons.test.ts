@@ -16,7 +16,7 @@ import {
   wordsOf,
 } from '../../src/core/lessons';
 import type { Lesson, LessonDraft, LessonMark, ReviewCandidate, ScoredLesson } from '../../src/core/lessons';
-import { LIMITS } from '../../src/shared/protocol';
+import { LIMITS, SESSION_ID_LENGTH } from '../../src/shared/protocol';
 import type { BridgeError } from '../../src/shared/protocol';
 import { err, ok } from '../../src/shared/result';
 import type { Result } from '../../src/shared/result';
@@ -361,6 +361,12 @@ describe('markLesson', () => {
     const once = marked(TEXT, { note: 'x' });
     expect(markLesson(once, mark({ verdict: 'wrong' }))).toEqual(err({ code: 'CONFLICT', message }));
     expect(markLesson(once, mark({ client: 'other' }))).toEqual(err({ code: 'CONFLICT', message }));
+  });
+
+  it('knows a session by the length the protocol gives', () => {
+    const session = 'd'.repeat(SESSION_ID_LENGTH);
+    expect(codeOf(markLesson(marked(TEXT, { session }), mark({ session })))).toBe('CONFLICT');
+    expect(codeOf(markLesson(TEXT, mark({ session: `${session}d` })))).toBe('CONFLICT');
   });
 
   it('takes a mark from a later session of the same program', () => {

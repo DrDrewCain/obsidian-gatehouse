@@ -5,7 +5,7 @@ import type { Server, Socket } from 'node:net';
 import type { Asker, Dispatcher, Handled } from '../core/dispatcher';
 import type { Clock } from '../core/ports';
 import { isMethod, parseHello, parseRequestFrame } from '../core/schemas';
-import { INTERNAL_MESSAGE, LIMITS, PROTOCOL_VERSION } from '../shared/protocol';
+import { INTERNAL_MESSAGE, LIMITS, PROTOCOL_VERSION, SESSION_ID_LENGTH } from '../shared/protocol';
 import type { BridgeError, ErrorCode, HelloResult, Level, RequestFrame, ResponseFrame } from '../shared/protocol';
 import { err, ok } from '../shared/result';
 import type { Result } from '../shared/result';
@@ -43,7 +43,7 @@ export type BridgeServerOptions = {
 export type BridgeServer = { readonly start: () => Promise<Result<true, string>>; readonly stop: () => Promise<void>; readonly clients: () => readonly string[] };
 
 const TOKEN_BYTES = 32;
-const SESSION_BYTES = 6;
+const HEX_DIGITS_PER_BYTE = 2;
 const SOCKET_MODE = 0o600;
 const HELLO = 'hello';
 const UNKNOWN_METHOD = 'unknown';
@@ -82,7 +82,7 @@ const digest = (text: string): Buffer => createHash('sha256').update(text, 'utf8
 
 export const newToken = (): string => randomBytes(TOKEN_BYTES).toString('hex');
 
-const newSession = (): string => randomBytes(SESSION_BYTES).toString('hex');
+const newSession = (): string => randomBytes(SESSION_ID_LENGTH / HEX_DIGITS_PER_BYTE).toString('hex');
 
 export const tokensMatch = (given: string, expected: string): boolean => timingSafeEqual(digest(given), digest(expected));
 

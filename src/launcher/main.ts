@@ -85,7 +85,7 @@ const createWriter = (output: NodeJS.WritableStream): ((text: string) => Promise
 
 const bridgedServer = (bridge: BridgeClient, onClient: (client: ClientInfo) => void): McpServer =>
   createMcpServer({
-    serverInfo: { name: 'gatehouse', version: '0.1.0' },
+    serverInfo: { name: 'gatehouse', version: GATEHOUSE_VERSION },
     instructions: INSTRUCTIONS,
     tools: TOOLS,
     callTool: async (tool, args, client) => {

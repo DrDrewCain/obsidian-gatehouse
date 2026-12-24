@@ -37,7 +37,8 @@ const manifestVersion = async () => JSON.parse(await readFile('manifest.json', '
 
 export const buildAll = async () => {
   await mkdir('dist', { recursive: true });
-  const launcherSource = await buildTarget({ entry: 'src/launcher/main.ts', name: 'launcher', outfile: LAUNCHER, target: 'node22' });
+  const version = { GATEHOUSE_VERSION: JSON.stringify(await manifestVersion()) };
+  const launcherSource = await buildTarget({ entry: 'src/launcher/main.ts', name: 'launcher', outfile: LAUNCHER, target: 'node22', define: version });
   await buildTarget({
     entry: 'src/plugin/main.ts',
     name: 'main',
@@ -46,7 +47,7 @@ export const buildAll = async () => {
     external: ['obsidian', 'electron'],
     define: {
       GATEHOUSE_LAUNCHER_SOURCE: JSON.stringify(launcherSource),
-      GATEHOUSE_VERSION: JSON.stringify(await manifestVersion()),
+      ...version,
     },
   });
 };

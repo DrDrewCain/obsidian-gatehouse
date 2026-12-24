@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -75,6 +75,14 @@ describe('launcher with the official SDK client', () => {
     const called = await client.callTool({ name: 'vault_info', arguments: {} });
     expect(called.isError).toBe(true);
     expect(called.content).toEqual([{ type: 'text', text: BRIDGE_UNAVAILABLE_TEXT }]);
+  });
+
+  it('gives the version of the manifest, which the build defines', async () => {
+    const { client, transport } = startClient();
+    await client.connect(transport);
+    const manifest: unknown = JSON.parse(readFileSync('manifest.json', 'utf8'));
+    expect(manifest).toMatchObject({ version: client.getServerVersion()?.version });
+    expect(readFileSync('src/launcher/main.ts', 'utf8')).toContain('version: GATEHOUSE_VERSION');
   });
 
   it('answers a call whose argument holds U+2028 and U+2029', async () => {

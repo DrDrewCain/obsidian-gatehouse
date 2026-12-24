@@ -1,6 +1,9 @@
 export const PROTOCOL_VERSION = 1;
 export const INTERNAL_MESSAGE = 'Gatehouse could not complete the request.';
 
+export const SESSION_ID_LENGTH = 12;
+export const CHANGE_ID_LENGTH = 12;
+
 export const LIMITS = {
   maxFrameBytes: 4194304,
   maxNoteBytes: 1048576,

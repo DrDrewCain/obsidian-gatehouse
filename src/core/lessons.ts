@@ -1,4 +1,4 @@
-import { LIMITS } from '../shared/protocol';
+import { LIMITS, SESSION_ID_LENGTH } from '../shared/protocol';
 import type { BridgeError, LessonGroup, RecalledLesson, ReviewedLesson, Verdict } from '../shared/protocol';
 import { err, ok } from '../shared/result';
 import type { Result } from '../shared/result';
@@ -66,7 +66,7 @@ const TIME = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]
 const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/u;
 const LINK = /\[\[([^[\]]+)\]\]/gu;
 const LINK_SUFFIX = /[|#]/u;
-const MARK_LINE = /^\s*[-*+]\s+\S+\s(?:[^:]*\s)?([0-9a-f]{12}) (?:helped|wrong)(?::|\s*$)/u;
+const MARK_LINE = new RegExp(String.raw`^\s*[-*+]\s+\S+\s(?:[^:]*\s)?([0-9a-f]{${SESSION_ID_LENGTH}}) (?:helped|wrong)(?::|\s*$)`, 'u');
 const TITLE_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}/\\[\]|#^]/u;
 const LINE_BREAK = /[\n\v\f\r\u0085\p{Zl}\p{Zp}]/u;
 const NOT_WORD = /[^\p{L}\p{N}]+/u;

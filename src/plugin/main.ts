@@ -8,7 +8,7 @@ import type { Dispatcher } from '../core/dispatcher';
 import type { LiveEvent } from '../core/events';
 import type { PathPolicyConfig } from '../core/pathPolicy';
 import type { Clock, VaultPort } from '../core/ports';
-import { LEVELS, LIMITS } from '../shared/protocol';
+import { CHANGE_ID_LENGTH, LEVELS, LIMITS } from '../shared/protocol';
 import type { BridgeError, Level, UndoResult } from '../shared/protocol';
 import type { Result } from '../shared/result';
 import { launcherPathFor, runtimeDirIn } from '../transport/runtimeDir';
@@ -42,7 +42,7 @@ const UNDO_NAME = 'Undo last agent change';
 const SHOW_NAME = 'Show activity';
 const SHOW_BRAIN_NAME = 'Show brain';
 const CLICKABLE_CLASS = 'mod-clickable';
-const CHANGE_ID_BYTES = 6;
+const HEX_DIGITS_PER_BYTE = 2;
 const CLOCK: Clock = { now: () => Date.now() };
 const LEVEL_COMMANDS: readonly LevelCommand[] = [
   { id: 'turn-off', name: 'Turn off', level: 'off' },
@@ -139,7 +139,7 @@ export default class GatehousePlugin extends Plugin {
       lessonsFolder: () => lessonsFolderFrom(this.#settings.lessonsFolder),
       level,
       pluginVersion: GATEHOUSE_VERSION,
-      newId: () => randomBytes(CHANGE_ID_BYTES).toString('hex'),
+      newId: () => randomBytes(CHANGE_ID_LENGTH / HEX_DIGITS_PER_BYTE).toString('hex'),
       onEvent: events.send,
     });
     const item = this.addStatusBarItem();
