@@ -9,6 +9,7 @@ import type { Clock, VaultPort } from '../core/ports';
 import { LEVELS, LIMITS } from '../shared/protocol';
 import type { BridgeError, Level, UndoResult } from '../shared/protocol';
 import type { Result } from '../shared/result';
+import { launcherPathFor, runtimeDirIn } from '../transport/runtimeDir';
 import { createBridge } from './bridge';
 import type { Bridge, BridgeState } from './bridge';
 import { fanOut } from './fanOut';
@@ -19,16 +20,19 @@ import { createNodeRealPath } from './nodeRealPath';
 import { createObsidianVault } from './obsidianVault';
 import { createQueue } from './queue';
 import { DEFAULT_SETTINGS, parseSettings } from './settings';
-import type { GatehouseSettings } from './settings';
+import type { GatehouseSettings, SettingsList } from './settings';
+import { GatehouseSettingsTab } from './settingsTab';
+import { clientConfig } from './settingsText';
 import { LEVEL_WORDS, noticesFor, statusText, undoNotice } from './statusBar';
 
-type Gate = { readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly showStatus: () => void };
+type Gate = { readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly vaultRoot: string; readonly showStatus: () => void };
 type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
 const UNSUPPORTED_NOTICE = 'Gatehouse: This platform is not supported.';
 const UNSAVED_NOTICE = 'Gatehouse: The settings could not be saved.';
 const UNOPENED_NOTICE = 'Gatehouse: The note could not be opened.';
+const UNCOPIED_NOTICE = 'Gatehouse: The text could not be copied.';
 const UNDO_NAME = 'Undo last agent change';
 const SHOW_NAME = 'Show activity';
 const CLICKABLE_CLASS = 'mod-clickable';
@@ -49,6 +53,16 @@ const undoableIds = (dispatcher: Dispatcher): readonly string[] =>
     .map((change) => change.id);
 
 const raiseNotice = (text: string): Notice => new Notice(text);
+
+const copyText = async (text: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    raiseNotice(UNCOPIED_NOTICE);
+    return false;
+  }
+};
 
 const userId = (): number | null => (typeof process.getuid === 'function' ? process.getuid() : null);
 
@@ -73,6 +87,7 @@ export default class GatehousePlugin extends Plugin {
     this.addCommand({ id: 'undo-last-agent-change', name: UNDO_NAME, callback: () => this.#undo(gate, undoLatest) });
     this.addCommand({ id: 'show-activity', name: SHOW_NAME, callback: () => this.#showActivity() });
     this.registerView(LIVE_VIEW_TYPE, (leaf) => this.#createLiveView(gate, leaf));
+    this.addSettingTab(this.#createSettingsTab(gate));
     this.app.workspace.onLayoutReady(() => this.#apply(gate));
   }
 
@@ -128,7 +143,7 @@ export default class GatehousePlugin extends Plugin {
       clock: CLOCK,
       onState,
     });
-    const gate: Gate = { bridge, dispatcher, vault, store, showStatus };
+    const gate: Gate = { bridge, dispatcher, vault, store, vaultRoot: fs.vaultRoot, showStatus };
     item.classList.add(CLICKABLE_CLASS);
     item.addEventListener('click', (event) => this.#showMenu(gate, event));
     return gate;
@@ -164,6 +179,20 @@ export default class GatehousePlugin extends Plugin {
     });
   }
 
+  #createSettingsTab(gate: Gate): GatehouseSettingsTab {
+    const { vault } = this.app;
+    return new GatehouseSettingsTab(this.app, this, {
+      settings: () => this.#settings,
+      setLevel: (level) => this.#setLevel(gate, level),
+      setList: (list, entries) => this.#setList(list, entries),
+      listContext: () => ({ configDir: vault.configDir, folderPaths: vault.getAllFolders(false).map((folder) => folder.path) }),
+      command: gate.bridge.launcherCommand,
+      clientConfig: () => clientConfig(launcherPathFor(runtimeDirIn(homedir())), gate.vaultRoot),
+      copy: copyText,
+      showActivity: () => this.#showActivity(),
+    });
+  }
+
   async #showActivity(): Promise<void> {
     if (this.#unloaded) return;
     const { workspace } = this.app;
@@ -189,6 +218,12 @@ export default class GatehousePlugin extends Plugin {
     this.#settings = { ...this.#settings, level };
     gate.showStatus();
     await Promise.all([this.#apply(gate), this.#save()]);
+  }
+
+  async #setList(list: SettingsList, entries: readonly string[]): Promise<void> {
+    if (this.#unloaded) return;
+    this.#settings = { ...this.#settings, [list]: entries };
+    await this.#save();
   }
 
   async #save(): Promise<void> {

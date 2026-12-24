@@ -23,6 +23,7 @@ export type AppControls = {
   readonly statusBarItems: () => readonly StatusBarItem[];
   readonly commands: () => readonly CommandEntry[];
   readonly viewTypes: () => readonly string[];
+  readonly settingTabs: () => readonly PluginSettingTab[];
   readonly sideViews: () => readonly ItemView[];
 };
 
@@ -49,6 +50,7 @@ type Store = {
   readonly statusBarItems: StatusBarItem[];
   readonly commands: CommandEntry[];
   readonly viewCreators: Map<string, (leaf: WorkspaceLeaf) => ItemView>;
+  readonly settingTabs: PluginSettingTab[];
 };
 
 const ROOT_PATH = '/';
@@ -215,6 +217,11 @@ export class Vault {
     record(this.#store, 'getFolderByPath', path);
     const entry = this.#store.entries.get(this.#store.lookupAnswers.get(path) ?? path);
     return entry instanceof TFolder ? entry : null;
+  }
+
+  getAllFolders(includeRoot = false): TFolder[] {
+    record(this.#store, 'getAllFolders', null, String(includeRoot));
+    return [...this.#store.entries.values()].filter((entry) => entry instanceof TFolder).filter((folder) => includeRoot || !folder.isRoot());
   }
 
   getFiles(): TFile[] {
@@ -502,6 +509,7 @@ const createStore = (): Store => ({
   statusBarItems: [],
   commands: [],
   viewCreators: new Map(),
+  settingTabs: [],
 });
 
 const addFolderPath = (store: Store, vault: Vault, path: string): void => {
@@ -574,6 +582,7 @@ const controlsFor = (store: Store, vault: Vault): AppControls => ({
   statusBarItems: () => [...store.statusBarItems],
   commands: () => [...store.commands],
   viewTypes: () => [...store.viewCreators.keys()],
+  settingTabs: () => [...store.settingTabs],
   sideViews: () => store.leaves.flatMap((leaf) => (leaf.view instanceof ItemView ? [leaf.view] : [])),
 });
 
@@ -684,6 +693,10 @@ export class Plugin {
     return command;
   }
 
+  addSettingTab(tab: PluginSettingTab): void {
+    storeOfApp(this.app).settingTabs.push(tab);
+  }
+
   registerView(type: string, create: (leaf: WorkspaceLeaf) => ItemView): void {
     storeOfApp(this.app).viewCreators.set(type, create);
   }
@@ -698,5 +711,122 @@ export class Plugin {
     const store = storeOfApp(this.app);
     if (store.saveFails) throw new Error('The data cannot be saved.');
     store.saved.push(data);
+  }
+}
+
+export class PluginSettingTab {
+  app: App;
+  readonly containerEl: FakeElement = new FakeDocument().createElement('div');
+
+  constructor(app: App) {
+    this.app = app;
+  }
+
+  display(): void {
+    return undefined;
+  }
+}
+
+export class ValueComponent {
+  value = '';
+  readonly options = new Map<string, string>();
+  readonly inputEl: FakeElement;
+  #changed: (value: string) => unknown = () => undefined;
+
+  constructor(inputEl: FakeElement) {
+    this.inputEl = inputEl;
+  }
+
+  addOption(value: string, display: string): this {
+    this.options.set(value, display);
+    return this;
+  }
+
+  setValue(value: string): this {
+    this.value = value;
+    return this;
+  }
+
+  onChange(callback: (value: string) => unknown): this {
+    this.#changed = callback;
+    return this;
+  }
+
+  enter(value: string): unknown {
+    this.value = value;
+    return this.#changed(value);
+  }
+}
+
+export class ButtonComponent {
+  text = '';
+  press: () => unknown = () => undefined;
+
+  setButtonText(text: string): this {
+    this.text = text;
+    return this;
+  }
+
+  onClick(callback: () => unknown): this {
+    this.press = callback;
+    return this;
+  }
+}
+
+const settingsByElement = new WeakMap<FakeElement, Setting>();
+
+export const settingNamed = (container: FakeElement, name: string): Setting => {
+  const found = container.children.map((child) => settingsByElement.get(child)).find((setting) => setting?.name === name);
+  if (found === undefined) throw new Error(`no setting ${name}`);
+  return found;
+};
+
+export class Setting {
+  name = '';
+  description = '';
+  heading = false;
+  value: ValueComponent | null = null;
+  button: ButtonComponent | null = null;
+  readonly settingEl: FakeElement;
+
+  constructor(containerEl: FakeElement) {
+    this.settingEl = containerEl.ownerDocument.createElement('div');
+    settingsByElement.set(this.settingEl, this);
+    containerEl.append(this.settingEl);
+  }
+
+  setName(name: string): this {
+    this.name = name;
+    return this;
+  }
+
+  setDesc(description: string): this {
+    this.description = description;
+    return this;
+  }
+
+  setHeading(): this {
+    this.heading = true;
+    return this;
+  }
+
+  #addValue(tagName: string, build: (component: ValueComponent) => unknown): this {
+    this.value = new ValueComponent(this.settingEl.ownerDocument.createElement(tagName));
+    build(this.value);
+    return this;
+  }
+
+  addDropdown(build: (component: ValueComponent) => unknown): this {
+    return this.#addValue('select', build);
+  }
+
+  addTextArea(build: (component: ValueComponent) => unknown): this {
+    return this.#addValue('textarea', build);
+  }
+
+  addButton(build: (component: ButtonComponent) => unknown): this {
+    this.button = new ButtonComponent();
+    build(this.button);
+    return this;
   }
 }

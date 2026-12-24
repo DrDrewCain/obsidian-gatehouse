@@ -7,9 +7,10 @@ import { createBridgeClient } from '../../src/launcher/bridgeClient';
 import type { BridgeClient } from '../../src/launcher/bridgeClient';
 import GatehousePlugin from '../../src/plugin/main';
 import { DEFAULT_SETTINGS } from '../../src/plugin/settings';
+import { LEVEL_SENTENCES, clientConfig } from '../../src/plugin/settingsText';
 import type { Level } from '../../src/shared/protocol';
 import { descriptorPathFor, launcherPathFor, runtimeDirIn, socketPathFor, vaultKeyFor } from '../../src/transport/runtimeDir';
-import { controlsOf, takeMenus, takeNotices } from '../fakes/obsidian';
+import { controlsOf, settingNamed, takeMenus, takeNotices } from '../fakes/obsidian';
 import type { FakeElement } from '../fakes/dom';
 import type { AppControls } from '../fakes/obsidian';
 
@@ -96,6 +97,7 @@ describe('the plugin as it loads', () => {
     expect(world.controls.commands()).toEqual([]);
     expect(world.controls.statusBarItems()).toEqual([]);
     expect(world.controls.viewTypes()).toEqual([]);
+    expect(world.controls.settingTabs()).toEqual([]);
     expect(existsSync(world.runtimeDir)).toBe(false);
   });
 
@@ -262,6 +264,125 @@ describe('a bridge that cannot start', () => {
     world.controls.readyLayout();
     await vi.waitFor(() => expect(shownText(world)).toBe('Gatehouse: problem'));
     expect(takeNotices()).toEqual([`Gatehouse: ${world.runtimeDir} is not a directory.`]);
+  });
+});
+
+describe('the settings tab', () => {
+  const openTab = (world: World): FakeElement => {
+    const [tab] = world.controls.settingTabs();
+    if (tab === undefined) throw new Error('no settings tab');
+    tab.display();
+    return tab.containerEl;
+  };
+
+  const enter = (tab: FakeElement, name: string, value: string): Promise<void> => {
+    const component = settingNamed(tab, name).value;
+    if (component === null) throw new Error(`nothing to enter in ${name}`);
+    return Promise.resolve(component.enter(value)).then(() => undefined);
+  };
+
+  const press = async (tab: FakeElement, name: string): Promise<void> => {
+    await settingNamed(tab, name).button?.press();
+  };
+
+  const copied = (write: (text: string) => Promise<void>): void => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: write } });
+    cleanups.push(() => {
+      vi.unstubAllGlobals();
+    });
+  };
+
+  it('shows the level with a sentence on each, and changes it', async () => {
+    const world = await loadAndReady('off');
+    const tab = openTab(world);
+    const level = settingNamed(tab, 'Level').value;
+    expect([level?.value, [...(level?.options ?? [])]]).toEqual(['off', [['off', 'Off'], ['read', 'Read'], ['edit', 'Edit']]]);
+    expect(tab.all('gatehouse-levels')[0]?.children.map((item) => item.textContent)).toEqual([
+      `Off: ${LEVEL_SENTENCES.off}`,
+      `Read: ${LEVEL_SENTENCES.read}`,
+      `Edit: ${LEVEL_SENTENCES.edit}`,
+    ]);
+    await enter(tab, 'Level', 'read');
+    expect(shownText(world)).toBe('Gatehouse: Read');
+    expect(existsSync(world.descriptorPath)).toBe(true);
+  });
+
+  it('shows each list with one entry on a line and says so', async () => {
+    const world = makeWorld('off');
+    world.controls.storeData({ level: 'off', protectedNames: ['A.md', 'B.md'], protectedPaths: ['Private'], readableLinkedFolders: ['Shared, too'] });
+    await world.plugin.onload();
+    const tab = openTab(world);
+    const lists = ['Protected file names', 'Protected paths', 'Linked folders agents may read'].map((name) => settingNamed(tab, name));
+    expect(lists.map((setting) => setting.value?.value)).toEqual(['A.md\nB.md', 'Private', 'Shared, too']);
+    expect(lists.every((setting) => setting.description.includes('One entry per line.'))).toBe(true);
+  });
+
+  it('protects a path from the moment it is entered and saves the list', async () => {
+    const world = await loadAndReady('read');
+    await running(world);
+    const client = clientOf(world);
+    const edit = { path: 'Notes/a.md', content: 'x' };
+    const tab = openTab(world);
+    await enter(tab, 'Level', 'edit');
+    expect(await client.call('notes.append', edit)).toMatchObject({ ok: true });
+    await enter(tab, 'Protected paths', ' Notes \n\n');
+    expect(await client.call('notes.append', edit)).toMatchObject({ ok: false, error: { error: { code: 'FORBIDDEN_PATH' } } });
+    expect(world.controls.savedData().at(-1)).toEqual({ ...DEFAULT_SETTINGS, level: 'edit', protectedPaths: ['Notes'] });
+  });
+
+  it('shows the notes under a list as it is typed, as plain text', async () => {
+    const world = await loadAndReady('off');
+    const tab = openTab(world);
+    const notes = (): readonly string[] => tab.all('gatehouse-entry').map((entry) => entry.textContent);
+    expect(notes()).toEqual([]);
+    await enter(tab, 'Linked folders agents may read', `Notes\n../<b>${String.fromCodePoint(0x202e)}`);
+    expect(notes()).toEqual(['../<b><U+202E>', '../<b><U+202E>']);
+    await enter(tab, 'Linked folders agents may read', 'Notes');
+    expect(notes()).toEqual([]);
+  });
+
+  it('shows the command and the block for other clients, and copies each', async () => {
+    const world = await loadAndReady('off');
+    const texts: string[] = [];
+    copied(async (text) => {
+      texts.push(text);
+    });
+    const tab = openTab(world);
+    const launcher = launcherPathFor(world.runtimeDir);
+    const vault = realpathSync.native(world.vaultPath);
+    const command = `claude mcp add gatehouse -- node '${launcher}' --vault '${vault}'`;
+    const shown = tab.all('gatehouse-code').map((block) => block.textContent);
+    expect(shown).toEqual([command, clientConfig(launcher, vault)]);
+    expect(tab.textContent).toContain('Claude Code adds this for the project folder you run it in. Put --scope user after add to have it in every project.');
+    expect(settingNamed(tab, 'Connect an agent').heading).toBe(true);
+    await press(tab, 'Claude Code');
+    await press(tab, 'Other MCP clients');
+    expect(texts).toEqual(shown);
+    expect(settingNamed(tab, 'Claude Code').button?.text).toBe('Copied');
+  });
+
+  it('says so when a text cannot be copied', async () => {
+    const world = await loadAndReady('off');
+    copied(() => Promise.reject(new Error('refused')));
+    const tab = openTab(world);
+    await press(tab, 'Claude Code');
+    expect(takeNotices()).toEqual(['Gatehouse: The text could not be copied.']);
+    expect(settingNamed(tab, 'Claude Code').button?.text).toBe('Copy');
+  });
+
+  it('opens the live panel', async () => {
+    const world = await loadAndReady('off');
+    await press(openTab(world), 'Live panel');
+    expect(world.controls.sideViews()).toHaveLength(1);
+  });
+
+  it('draws the tab anew each time it is shown', async () => {
+    const world = await loadAndReady('off');
+    const count = openTab(world).children.length;
+    await runCommand(world, 'Allow reading');
+    const tab = openTab(world);
+    expect(tab.children).toHaveLength(count);
+    expect(settingNamed(tab, 'Level').value?.value).toBe('read');
   });
 });
 

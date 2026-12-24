@@ -1,0 +1,117 @@
+import { PluginSettingTab, Setting } from 'obsidian';
+import type { App, Plugin } from 'obsidian';
+import { LEVELS } from '../shared/protocol';
+import type { Level } from '../shared/protocol';
+import { visible } from './describe';
+import { parseList } from './settings';
+import type { GatehouseSettings, SettingsList } from './settings';
+import { LEVEL_SENTENCES, notesUnder } from './settingsText';
+import type { ListContext, ListNote } from './settingsText';
+import { LEVEL_WORDS } from './statusBar';
+
+export type SettingsTabDeps = {
+  readonly settings: () => GatehouseSettings;
+  readonly setLevel: (level: Level) => Promise<void>;
+  readonly setList: (list: SettingsList, entries: readonly string[]) => Promise<void>;
+  readonly listContext: () => ListContext;
+  readonly command: () => string;
+  readonly clientConfig: () => string;
+  readonly copy: (text: string) => Promise<boolean>;
+  readonly showActivity: () => Promise<void>;
+};
+
+type ListBox = { readonly list: SettingsList; readonly name: string; readonly description: string };
+
+const LIST_BOXES: readonly ListBox[] = [
+  { list: 'protectedNames', name: 'Protected file names', description: 'Agents may read notes with these names and never change them, in any folder. One entry per line.' },
+  { list: 'protectedPaths', name: 'Protected paths', description: 'Agents may read these notes and folders and never change them. One entry per line.' },
+  { list: 'readableLinkedFolders', name: 'Linked folders agents may read', description: 'Folders in the vault that are links to a place outside it. One entry per line.' },
+];
+const SCOPE_SENTENCE = 'Claude Code adds this for the project folder you run it in. Put --scope user after add to have it in every project.';
+const COPY = 'Copy';
+const COPIED = 'Copied';
+
+const append = <K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, className: string, text = ''): HTMLElementTagNameMap[K] => {
+  const made = parent.ownerDocument.createElement(tag);
+  made.className = className;
+  made.textContent = text;
+  parent.append(made);
+  return made;
+};
+
+const drawNotes = (region: HTMLElement, notes: readonly ListNote[]): void => {
+  region.replaceChildren();
+  for (const { text, entries } of notes) {
+    append(region, 'p', 'gatehouse-note', text);
+    if (entries.length === 0) continue;
+    const list = append(region, 'ul', 'gatehouse-entries');
+    for (const entry of entries) append(list, 'li', 'gatehouse-entry', visible(entry));
+  }
+};
+
+export class GatehouseSettingsTab extends PluginSettingTab {
+  readonly #deps: SettingsTabDeps;
+
+  constructor(app: App, plugin: Plugin, deps: SettingsTabDeps) {
+    super(app, plugin);
+    this.#deps = deps;
+  }
+
+  override display(): void {
+    const { containerEl } = this;
+    containerEl.replaceChildren();
+    this.#drawLevel(containerEl);
+    for (const box of LIST_BOXES) this.#drawList(containerEl, box);
+    new Setting(containerEl).setName('Connect an agent').setHeading();
+    this.#drawCopyable(containerEl, 'Claude Code', 'Run this command in a terminal.', this.#deps.command());
+    append(containerEl, 'p', 'gatehouse-note', SCOPE_SENTENCE);
+    this.#drawCopyable(containerEl, 'Other MCP clients', 'Add this block to the settings of the client.', this.#deps.clientConfig());
+    new Setting(containerEl)
+      .setName('Live panel')
+      .setDesc('Shows who is connected and what each agent does.')
+      .addButton((button) => button.setButtonText('Show activity').onClick(() => this.#deps.showActivity()));
+  }
+
+  #drawLevel(container: HTMLElement): void {
+    new Setting(container)
+      .setName('Level')
+      .setDesc('What agents may do in this vault.')
+      .addDropdown((dropdown) => {
+        for (const level of LEVELS) dropdown.addOption(level, LEVEL_WORDS[level]);
+        dropdown.setValue(this.#deps.settings().level).onChange((value) => this.#chooseLevel(value));
+      });
+    const list = append(container, 'ul', 'gatehouse-levels');
+    for (const level of LEVELS) append(list, 'li', 'gatehouse-note', `${LEVEL_WORDS[level]}: ${LEVEL_SENTENCES[level]}`);
+  }
+
+  async #chooseLevel(value: string): Promise<void> {
+    const level = LEVELS.find((known) => known === value);
+    if (level !== undefined) await this.#deps.setLevel(level);
+  }
+
+  #drawList(container: HTMLElement, { list, name, description }: ListBox): void {
+    const setting = new Setting(container).setName(name).setDesc(description);
+    const region = append(container, 'div', 'gatehouse-notes');
+    const showNotes = (): void => drawNotes(region, notesUnder(list, this.#deps.settings()[list], this.#deps.listContext()));
+    setting.addTextArea((area) =>
+      area.setValue(this.#deps.settings()[list].join('\n')).onChange(async (text) => {
+        const saved = this.#deps.setList(list, parseList(text));
+        showNotes();
+        await saved;
+      }),
+    );
+    showNotes();
+  }
+
+  #drawCopyable(container: HTMLElement, name: string, description: string, text: string): void {
+    new Setting(container)
+      .setName(name)
+      .setDesc(description)
+      .addButton((button) =>
+        button.setButtonText(COPY).onClick(async () => {
+          if (await this.#deps.copy(text)) button.setButtonText(COPIED);
+        }),
+      );
+    append(container, 'pre', 'gatehouse-code', text);
+  }
+}
