@@ -3,7 +3,7 @@ import { Socket, createConnection, createServer } from 'node:net';
 import type { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Duplex } from 'node:stream';
+import { Duplex, getDefaultHighWaterMark } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asker, Handled } from '../../src/core/dispatcher';
 import type { LiveEvent } from '../../src/core/events';
@@ -1404,7 +1404,7 @@ describe('replies', () => {
     expect(reply).toEqual({ id: 11, ok: true, result: { fine: true } });
   });
 
-  const untakenText = 'a'.repeat(60_000);
+  const untakenText = 'a'.repeat(Math.floor(getDefaultHighWaterMark(false) * 0.9));
 
   const untakenRepliesThenTooLong = async (client: TestClient, log: ReturnType<typeof recordingLog>, count: number): Promise<void> => {
     client.socket.pause();
