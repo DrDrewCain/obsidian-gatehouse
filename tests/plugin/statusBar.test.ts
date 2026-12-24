@@ -80,11 +80,11 @@ describe('the notice for an undo', () => {
   const undone = (path: string) => ok({ id: 'c1', path, restored: 'content' } as const);
 
   it('names the note', () => {
-    expect(undoNotice(undone('Notes/a.md'))).toBe('Gatehouse: undid the change to Notes/a.md');
+    expect(undoNotice(undone('Notes/a.md'))).toBe('Gatehouse: undid the change to “Notes/a.md”');
   });
 
   it('shows a hidden character of the path as its code', () => {
-    expect(undoNotice(undone(`Notes/a${String.fromCodePoint(0x202e)}b.md`))).toBe('Gatehouse: undid the change to Notes/a<U+202E>b.md');
+    expect(undoNotice(undone(`Notes/a${String.fromCodePoint(0x202e)}b.md`))).toBe('Gatehouse: undid the change to “Notes/a<U+202E>b.md”');
   });
 
   it('gives the reason of a refusal', () => {

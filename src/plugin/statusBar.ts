@@ -24,4 +24,4 @@ export const noticesFor = (level: Level, before: BridgeState, after: BridgeState
 };
 
 export const undoNotice = (result: Result<UndoResult, BridgeError>): string =>
-  result.ok ? `Gatehouse: undid the change to ${visible(result.value.path)}` : `Gatehouse: could not undo. ${visible(result.error.message)}`;
+  result.ok ? `Gatehouse: undid the change to ${quoted(visible(result.value.path))}` : `Gatehouse: could not undo. ${visible(result.error.message)}`;

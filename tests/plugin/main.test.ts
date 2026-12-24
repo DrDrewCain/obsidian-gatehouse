@@ -519,7 +519,7 @@ describe('the live panel', () => {
     expect(drawn(world, 'gatehouse-text')).toEqual(['added to Notes/a.md']);
     takeNotices();
     panelOf(world).all('gatehouse-undo')[0]?.click();
-    await vi.waitFor(() => expect(takeNotices()).toEqual(['Gatehouse: undid the change to Notes/a.md']));
+    await vi.waitFor(() => expect(takeNotices()).toEqual(['Gatehouse: undid the change to “Notes/a.md”']));
     expect(world.controls.content('Notes/a.md')).toBe('alpha\n');
     expect(drawn(world, 'gatehouse-text')).toEqual(['undid a change to Notes/a.md', 'added to Notes/a.md']);
     expect(drawn(world, 'gatehouse-undo')).toEqual([]);
@@ -686,7 +686,7 @@ describe('an undo by command', () => {
     await append(world);
     takeNotices();
     await runCommand(world, 'Undo last agent change');
-    expect(takeNotices()).toEqual(['Gatehouse: undid the change to Notes/a.md']);
+    expect(takeNotices()).toEqual(['Gatehouse: undid the change to “Notes/a.md”']);
     expect(world.controls.content('Notes/a.md')).toBe('alpha\n');
   });
 
