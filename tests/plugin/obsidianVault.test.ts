@@ -712,6 +712,12 @@ describe('createObsidianVault: trash', () => {
     expect(controls.paths()).toStrictEqual(['Notes', 'Notes/a.md', 'Notes/b.md']);
   });
 
+  it('rejects when the call resolves to false, wherever the file is', async () => {
+    const { controls, vault } = setUp(portAnswering(new Map<string, RealLocation>([['/vault/Notes/b.md', ABSENT]])));
+    controls.answerTrash('false');
+    await expectThrows('trash', vault, 'Notes/b.md', 'notRemoved');
+  });
+
   it('rejects when the call resolves and the note is still there', async () => {
     const { controls, vault } = setUp();
     controls.answerTrash('kept');
