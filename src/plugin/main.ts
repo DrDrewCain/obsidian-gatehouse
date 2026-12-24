@@ -16,7 +16,7 @@ import type { Result } from '../shared/result';
 import { launcherPathFor, runtimeDirIn } from '../transport/runtimeDir';
 import { createAdoptCommands } from './adoptCommands';
 import { ADOPT_NAME, DROP_NAME } from './adoptText';
-import { followAdopted } from './adoptedEvents';
+import { dropGone, followAdopted } from './adoptedEvents';
 import { BRAIN_VIEW_TYPE, BrainPane } from './brainPane';
 import { createBridge } from './bridge';
 import type { Bridge, BridgeState } from './bridge';
@@ -281,6 +281,7 @@ export default class GatehousePlugin extends Plugin {
   async #start(gate: Gate): Promise<void> {
     if (this.#unloaded) return;
     this.#stopFollowing = followAdopted(this.app.vault, gate.adopted);
+    dropGone(this.app.vault, gate.adopted).catch(() => undefined);
     await this.#apply(gate);
   }
 

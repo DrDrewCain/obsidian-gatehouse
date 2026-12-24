@@ -218,10 +218,36 @@ describe('the adopted lessons', () => {
   });
 
   it('are kept while the vault has not shown their notes yet', async () => {
-    const world = await load(['Lessons/later.md']);
-    expect(await recalled(world)).toEqual({ lessons: [], truncated: false });
+    const world = makeWorld('edit');
+    world.controls.storeData({ level: 'edit', adoptedLessons: ['Lessons/later.md'] });
+    await world.plugin.onload();
+    expect(world.controls.savedData()).toEqual([]);
     world.controls.addNote('Lessons/later.md', LESSON);
+    world.controls.readyLayout();
+    await running(world);
     expect(await recalled(world)).toMatchObject({ lessons: [{ path: 'Lessons/later.md' }] });
+    expect(world.controls.savedData()).toEqual([]);
+  });
+
+  it('lose the entries whose notes are gone once the layout is ready', async () => {
+    const world = await load(['Lessons/gone.md', PATH, 'Lessons']);
+    expect(world.controls.savedData()).toEqual([{ ...STORED, level: 'edit', adoptedLessons: [PATH] }]);
+    world.controls.addNote('Lessons/gone.md', LESSON);
+    expect(await recalled(world)).toMatchObject({ lessons: [{ path: PATH }] });
+  });
+
+  it('keep the entry of a note whose name the app holds in decomposed form', async () => {
+    const world = await load(['Lessons/\u00e9.md'], ({ controls }) => controls.addNote('Lessons/e\u0301.md', LESSON));
+    expect(world.controls.savedData()).toEqual([]);
+  });
+
+  it('lose nothing when the plugin was unloaded before the layout', async () => {
+    const world = makeWorld('off');
+    world.controls.storeData({ level: 'off', adoptedLessons: ['Lessons/gone.md'] });
+    await world.plugin.onload();
+    world.plugin.onunload();
+    world.controls.readyLayout();
+    expect(world.controls.savedData()).toEqual([]);
   });
 
   it('are listened for only from the layout on, and until the plugin is unloaded', async () => {
@@ -262,6 +288,7 @@ describe('the commands that adopt and drop a lesson', () => {
     world.controls.storeData({ level: 'off', adoptedLessons, ...settings });
     world.controls.addNote(PATH, LESSON);
     world.controls.addNote('Lessons/plain.md', '# plain\n');
+    for (const path of adoptedLessons.filter((entry) => entry !== PATH)) world.controls.addNote(path, LESSON);
     await world.plugin.onload();
     world.controls.readyLayout();
     world.controls.activate(active);
