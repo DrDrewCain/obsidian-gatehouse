@@ -86,6 +86,54 @@ describe('the adopted lessons', () => {
     expect(set.paths()).toEqual([]);
   });
 
+  describe('follow a renamed folder', () => {
+    const FOLDER = ['Old', 'New'] as const;
+    const NOTE = ['Old/a.md', 'New/a.md'] as const;
+    const DEEP = ['Old/Sub/b.md', 'New/Sub/b.md'] as const;
+    const STORED = ['Old/a.md', 'Old/Sub/b.md', 'Older/c.md'];
+
+    it.each([
+      { name: 'the folder alone', reports: [FOLDER] },
+      { name: 'the folder and then each note', reports: [FOLDER, NOTE, DEEP] },
+      { name: 'each note and then the folder', reports: [NOTE, DEEP, FOLDER] },
+      { name: 'the folder between its notes', reports: [NOTE, FOLDER, DEEP] },
+    ])('when the app reports $name', async ({ reports }) => {
+      const { set } = createWorld(STORED);
+      for (const [from, to] of reports) await set.move(from, to);
+      expect([...set.paths()].sort()).toEqual(['New/Sub/b.md', 'New/a.md', 'Older/c.md']);
+    });
+
+    it('once, and find nothing to save in the reports after it', async () => {
+      const { set, saved, changes } = createWorld(STORED);
+      for (const [from, to] of [FOLDER, NOTE, DEEP, FOLDER]) await set.move(from, to);
+      expect([saved.length, changes.count]).toEqual([1, 1]);
+    });
+
+    it('and back', async () => {
+      const { set } = createWorld(STORED);
+      await set.move('Old', 'New');
+      await set.move('New', 'Old');
+      expect([...set.paths()].sort()).toEqual(['Old/Sub/b.md', 'Old/a.md', 'Older/c.md']);
+    });
+
+    it.each([
+      { name: 'the folder alone', reports: [FOLDER] },
+      { name: 'the folder and then each note', reports: [FOLDER, NOTE, ['Old/left.md', 'New/left.md']] },
+      { name: 'each note and then the folder', reports: [NOTE, ['Old/left.md', 'New/left.md'], FOLDER] },
+    ] as const)('and drop an entry left behind under the new name, reported as $name', async ({ reports }) => {
+      const { set } = createWorld(['Old/a.md', 'New/left.md', 'New/other.md']);
+      for (const [from, to] of reports) await set.move(from, to);
+      expect(set.paths()).toEqual(['New/a.md']);
+    });
+
+    it('and still drop a path that a different note is renamed to afterwards', async () => {
+      const { set } = createWorld(STORED);
+      await set.move('Old', 'New');
+      await set.move('Inbox/draft.md', 'New/a.md');
+      expect([...set.paths()].sort()).toEqual(['New/Sub/b.md', 'Older/c.md']);
+    });
+  });
+
   it('are no more than one call can visit', () => {
     expect(LIMITS.adoptedLessons).toBe(LIMITS.lessonMaxNotes);
   });

@@ -19,11 +19,11 @@ export type Belief = { readonly folder: string | null; readonly isAdopted: (path
 const formOf = (path: string): string => path.normalize('NFC');
 
 export const createAdoptedLessons = (stored: readonly string[], { save, changed }: AdoptedPorts): AdoptedLessons => {
-  const paths = new Set(stored.map(formOf));
+  const origins = new Map<string, string | null>(stored.map((path) => [formOf(path), null]));
   const unsavedDrops = new Set<string>();
 
   const remove = (path: string): boolean => {
-    if (!paths.delete(path)) return false;
+    if (!origins.delete(path)) return false;
     unsavedDrops.add(path);
     return true;
   };
@@ -34,16 +34,19 @@ export const createAdoptedLessons = (stored: readonly string[], { save, changed 
     for (const path of settled) unsavedDrops.delete(path);
   };
 
-  const has = (path: string): boolean => paths.has(formOf(path));
+  const has = (path: string): boolean => origins.has(formOf(path));
+
+  const entriesAt = (place: string): readonly (readonly [path: string, origin: string | null, rest: string])[] =>
+    [...origins].filter(([path]) => path === place || path.startsWith(`${place}/`)).map(([path, origin]) => [path, origin, path.slice(place.length)]);
 
   return {
     has,
-    isFull: () => paths.size >= LIMITS.adoptedLessons,
-    paths: () => [...paths],
-    matching: (isMatch) => [...new Set([...paths, ...unsavedDrops])].filter(isMatch),
+    isFull: () => origins.size >= LIMITS.adoptedLessons,
+    paths: () => [...origins.keys()],
+    matching: (isMatch) => [...new Set([...origins.keys(), ...unsavedDrops])].filter(isMatch),
     adopt: async (path) => {
       if (has(path)) return;
-      paths.add(formOf(path));
+      origins.set(formOf(path), null);
       changed();
       try {
         await saveAll();
@@ -59,9 +62,11 @@ export const createAdoptedLessons = (stored: readonly string[], { save, changed 
     move: async (from, to) => {
       const [left, reached] = [formOf(from), formOf(to)];
       if (left === reached) return;
-      const [wasReached, isCarried] = [remove(reached), remove(left)];
-      if (!wasReached && !isCarried) return;
-      if (isCarried) paths.add(reached);
+      const carried = entriesAt(left);
+      const replaced = entriesAt(reached).filter(([, origin, rest]) => origin !== `${left}${rest}`);
+      if (carried.length + replaced.length === 0) return;
+      for (const [path] of [...replaced, ...carried]) remove(path);
+      for (const [path, , rest] of carried) origins.set(`${reached}${rest}`, path);
       changed();
       await saveAll();
     },
