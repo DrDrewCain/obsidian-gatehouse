@@ -207,6 +207,17 @@ const drawn = (world: World, className: string): readonly string[] => {
 const append = (world: World): Promise<unknown> => clientOf(world).call('notes.append', { path: 'Notes/a.md', content: 'beta\n' });
 
 describe('the live panel', () => {
+  it('shows a refusal that the server makes itself, once in a second', async () => {
+    const world = await loadAndReady('read');
+    await running(world);
+    await runCommand(world, 'Show activity');
+    const client = clientOf(world);
+    const replies = await Promise.all(Array.from({ length: 60 }, () => client.call('vault.info', {})));
+    expect(replies.filter((reply) => !reply.ok).length).toBeGreaterThan(10);
+    const refusals = drawn(world, 'gatehouse-text').filter((text) => text === 'was refused: RATE_LIMITED').length;
+    expect([1, 2]).toContain(refusals);
+  });
+
   it('opens in the right sidebar once and is only revealed after that', async () => {
     const world = await loadAndReady('off');
     await runCommand(world, 'Show activity');

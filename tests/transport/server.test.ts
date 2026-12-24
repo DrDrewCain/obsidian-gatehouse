@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asker, Handled } from '../../src/core/dispatcher';
+import type { LiveEvent } from '../../src/core/events';
 import type { Clock } from '../../src/core/ports';
 import { INTERNAL_MESSAGE, LIMITS, SESSION_ID_LENGTH } from '../../src/shared/protocol';
 import type { BridgeError, ErrorCode, Level } from '../../src/shared/protocol';
@@ -297,6 +298,7 @@ type Setup = {
   readonly level?: () => Level;
   readonly answer?: Answer;
   readonly clock?: Clock;
+  readonly onEvent?: (event: LiveEvent) => void;
 };
 
 const TEST_LIMITS: ServerLimits = { ...DEFAULT_SERVER_LIMITS, helloTimeoutMs: 2000 };
@@ -306,6 +308,7 @@ const createBridge = (setup: Setup = {}) => {
   const dispatcher = stubDispatcher(setup.answer ?? echo);
   const log = recordingLog(join(dir, 'a.log'));
   const clients = clientsRecorder();
+  const events: LiveEvent[] = [];
   const server: BridgeServer = createBridgeServer({
     socketPath,
     token: TOKEN,
@@ -316,10 +319,11 @@ const createBridge = (setup: Setup = {}) => {
     activity: log.activity,
     clock: setup.clock ?? manualClock().clock,
     onClientsChanged: clients.record,
+    onEvent: setup.onEvent ?? ((event) => events.push(event)),
     limits: { ...TEST_LIMITS, ...setup.limits },
   });
   cleanups.push(() => server.stop());
-  return { server, socketPath, dispatcher, log, clients };
+  return { server, socketPath, dispatcher, log, clients, events };
 };
 
 const startBridge = async (setup: Setup = {}) => {
@@ -784,6 +788,78 @@ describe('a second hello in its turn', () => {
       failure(3, 'BAD_REQUEST', HELLO_AGAIN_MESSAGE),
       { id: 4, ok: true, result: { echo: 'notes.read' } },
     ]);
+  });
+});
+
+describe('the live events of what the server refuses itself', () => {
+  const refused = (code: ErrorCode, method: 'notes.read' | 'unknown', time = START_ISO): LiveEvent => ({ kind: 'result', time, origin: 'agent', client: 'Claude Code', method, path: null, ok: false, code, changeId: null });
+
+  it.each([
+    { name: 'a second hello', line: lineOf(helloFrame(2, TOKEN)), event: refused('BAD_REQUEST', 'unknown') },
+    { name: 'a line that is not JSON', line: 'not json\n', event: refused('BAD_REQUEST', 'unknown') },
+    { name: 'a line that is not UTF-8', line: Buffer.from([0x7b, 0xff, 0x7d, 0x0a]), event: refused('BAD_REQUEST', 'unknown') },
+    { name: 'a line that is too long', line: `${'x'.repeat(1025)}\n`, event: refused('BAD_REQUEST', 'unknown') },
+  ])('raise one for $name', async ({ line, event }) => {
+    const { socketPath, events, dispatcher } = await startBridge({ limits: { maxFrameBytes: 1024 } });
+    const client = connect(socketPath);
+    await greet(client);
+    client.sendRaw(line);
+    expect(await client.next()).toMatchObject({ ok: false });
+    expect(events).toEqual([event]);
+    for (const session of dispatcher.sessions) expect(JSON.stringify(events)).not.toContain(session);
+  });
+
+  it('raise one for the rate limit and one for the full queue, with the method of the line', async () => {
+    const hold = { answer: () => new Promise<Handled>(() => undefined) };
+    for (const limits of [{ rateCapacity: 1 }, { maxQueuedRequests: 0 }]) {
+      const { socketPath, events } = await startBridge({ ...hold, limits, socketPath: shortPath(`${Object.keys(limits).join('')}.s`) });
+      const client = connect(socketPath);
+      await greet(client);
+      client.sendRaw([requestFrame(2), requestFrame(3)].map(lineOf).join(''));
+      expect(await client.next()).toMatchObject({ ok: false, error: { code: 'RATE_LIMITED' } });
+      expect(events).toEqual([refused('RATE_LIMITED', 'notes.read')]);
+    }
+  });
+
+  it('raise one for each code in each second and each connection, while every refusal is answered and logged', async () => {
+    const time = manualClock();
+    const { socketPath, events, log } = await startBridge({ clock: time.clock });
+    const [client, other] = [connect(socketPath), connect(socketPath)];
+    await greet(client);
+    await greet(other, 'other');
+    const refuse = async (from: TestClient, count: number): Promise<void> => {
+      from.sendRaw('x\n'.repeat(count));
+      for (let index = 0; index < count; index += 1) expect(await from.next()).toMatchObject({ ok: false });
+    };
+    await refuse(client, 40);
+    time.advance(999);
+    await refuse(client, 1);
+    await refuse(other, 2);
+    time.advance(1);
+    await refuse(client, 2);
+    const at = (ms: number): string => new Date(START_TIME + ms).toISOString();
+    expect(events).toEqual([refused('BAD_REQUEST', 'unknown'), { ...refused('BAD_REQUEST', 'unknown', at(999)), client: 'other' }, refused('BAD_REQUEST', 'unknown', at(1000))]);
+    expect(log.entries()).toHaveLength(45);
+  });
+
+  it('raise none before a hello is accepted, and a listener that throws changes nothing', async () => {
+    const { socketPath, events } = await startBridge();
+    const early = connect(socketPath);
+    early.sendRaw('not json\n');
+    await early.next();
+    expect(events).toEqual([]);
+    const failing = await startBridge({
+      socketPath: shortPath('t.s'),
+      onEvent: () => {
+        throw new Error('listener');
+      },
+    });
+    const client = connect(failing.socketPath);
+    await greet(client);
+    client.sendRaw('not json\n');
+    expect(await client.next()).toEqual(failure(null, 'BAD_REQUEST', NOT_JSON_MESSAGE));
+    client.send(requestFrame(2));
+    expect(await client.next()).toMatchObject({ id: 2, ok: true });
   });
 });
 

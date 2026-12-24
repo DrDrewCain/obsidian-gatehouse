@@ -165,6 +165,7 @@ export default class GatehousePlugin extends Plugin {
       dispatcher,
       clock: CLOCK,
       onState,
+      onEvent: events.send,
     });
     const gate: Gate = { lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus };
     item.classList.add(CLICKABLE_CLASS);

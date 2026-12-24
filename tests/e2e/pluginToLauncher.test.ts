@@ -61,6 +61,7 @@ describe('the command a person pastes', () => {
       dispatcher,
       clock,
       onState: () => undefined,
+      onEvent: () => undefined,
     });
     cleanups.push(() => bridge.stop());
     await bridge.apply();

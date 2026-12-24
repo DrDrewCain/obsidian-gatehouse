@@ -85,6 +85,7 @@ const makeWorld = (level: Level, changes: Partial<BridgeDeps> = {}, vaultFolder 
       dispatcher: stubDispatcher(),
       clock: { now: () => START_TIME },
       onState: (state) => states.push(state),
+      onEvent: () => undefined,
       ...changes,
       ...others,
     });

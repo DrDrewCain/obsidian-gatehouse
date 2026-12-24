@@ -172,6 +172,7 @@ const startBridge = async (made: World, limits: Partial<ServerLimits> = {}, vaul
     dispatcher,
     activity: createActivityLog(logPathFor(made.runtimeDir, key), LIMITS.logMaxBytes, LIMITS.logMemoryEntries, () => undefined),
     clock: { now: () => Date.now() },
+    onEvent: () => undefined,
     onClientsChanged: (clients) => {
       size = clients.length;
       changed.notify();

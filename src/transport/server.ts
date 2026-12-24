@@ -3,6 +3,7 @@ import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import type { Asker, Dispatcher, Handled } from '../core/dispatcher';
+import type { LiveEvent, ResultEvent } from '../core/events';
 import type { Clock } from '../core/ports';
 import { isMethod, parseHello, parseRequestFrame } from '../core/schemas';
 import { INTERNAL_MESSAGE, LIMITS, PROTOCOL_VERSION, SESSION_ID_LENGTH } from '../shared/protocol';
@@ -37,6 +38,7 @@ export type BridgeServerOptions = {
   readonly activity: ActivityLog;
   readonly clock: Clock;
   readonly onClientsChanged: (clients: readonly string[]) => void;
+  readonly onEvent: (event: LiveEvent) => void;
   readonly limits?: ServerLimits;
 };
 
@@ -47,11 +49,12 @@ const HEX_DIGITS_PER_BYTE = 2;
 const SOCKET_MODE = 0o600;
 const HELLO = 'hello';
 const UNKNOWN_METHOD = 'unknown';
+const REFUSAL_EVENT_MS = 1000;
 const UNAUTHORIZED_MESSAGE = 'The first request must be hello with the current token.';
-const HELLO_AGAIN_MESSAGE = 'hello is sent only once, when the connection opens.';
+const HELLO_AGAIN: BridgeError = { code: 'BAD_REQUEST', message: 'hello is sent only once, when the connection opens.' };
 const NOT_UTF8: BridgeError = { code: 'BAD_REQUEST', message: 'The request is not valid UTF-8.' };
-const RATE_MESSAGE = 'Too many requests. Wait a moment and try again.';
-const QUEUE_MESSAGE = 'Too many requests are waiting on this connection.';
+const OVER_RATE: BridgeError = { code: 'RATE_LIMITED', message: 'Too many requests. Wait a moment and try again.' };
+const QUEUE_FULL: BridgeError = { code: 'RATE_LIMITED', message: 'Too many requests are waiting on this connection.' };
 const CONNECTIONS_MESSAGE = 'Too many connections are open.';
 const TOO_LARGE_MESSAGE = 'The reply is too large to send. Ask for less.';
 const STARTS_ONCE_MESSAGE = 'A bridge server starts once. Create a new one to start again.';
@@ -59,6 +62,7 @@ const STOPPED_MESSAGE = 'The bridge was stopped while it was starting.';
 
 type Incoming = { readonly kind: 'line'; readonly text: string } | { readonly kind: 'unreadable' } | { readonly kind: 'overflow' };
 type EntryBase = { readonly client: string; readonly method: string; readonly path?: string; readonly changeId?: string };
+type Refused = { readonly method: string; readonly code: ErrorCode };
 type Settled = { readonly reply: ResponseFrame; readonly base: EntryBase };
 type Sent = { readonly frame: ResponseFrame; readonly line: string };
 type Verdict = { readonly kind: 'welcome'; readonly id: number; readonly name: string } | { readonly kind: 'refuse'; readonly id: number | null; readonly base: EntryBase };
@@ -109,6 +113,8 @@ const createFifo = <T>(): Fifo<T> => {
 };
 
 const methodName = (method: string): string => (isMethod(method) ? method : UNKNOWN_METHOD);
+
+const eventMethod = (method: string): ResultEvent['method'] => (isMethod(method) && method !== HELLO ? method : UNKNOWN_METHOD);
 
 const success = (id: number, result: unknown): ResponseFrame => ({ id, ok: true, result });
 
@@ -204,6 +210,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
   const bucket = createTokenBucket(limits.rateCapacity, limits.rateRefillPerSecond, options.clock);
   const inbox = createFifo<Incoming>();
   const queue = createFifo<RequestFrame>();
+  const raisedAt = new Map<ErrorCode, number>();
   let phase: Phase = 'greeting';
   let asker = NOBODY;
   let busy = false;
@@ -211,6 +218,18 @@ const openConnection = (socket: Socket, context: Context): Connection => {
   let helloTimer: ReturnType<typeof setTimeout> | undefined;
 
   const record = (base: EntryBase, frame: ResponseFrame): void => options.activity.record(entryFor(options.clock, base, frame));
+
+  const raise = ({ method, code }: Refused): void => {
+    const now = options.clock.now();
+    const last = raisedAt.get(code);
+    if (last !== undefined && now >= last && now - last < REFUSAL_EVENT_MS) return;
+    raisedAt.set(code, now);
+    try {
+      options.onEvent({ kind: 'result', time: new Date(now).toISOString(), origin: 'agent', client: asker.name, method: eventMethod(method), path: null, ok: false, code, changeId: null });
+    } catch {
+      return;
+    }
+  };
 
   const clearHelloTimer = (): void => {
     clearTimeout(helloTimer);
@@ -242,6 +261,11 @@ const openConnection = (socket: Socket, context: Context): Connection => {
     record(base, sent.frame);
     stopServing('closing');
     destroyAfterFlush(socket, sent.line, limits.helloTimeoutMs);
+  };
+
+  const turnDown = (id: number | null, error: BridgeError, method: string): void => {
+    respond(failureFrom(id, error), { client: asker.name, method: methodName(method) });
+    raise({ method, code: error.code });
   };
 
   const helloResult = (): HelloResult => ({ protocol: PROTOCOL_VERSION, pluginVersion: options.pluginVersion, vaultName: options.vaultName, level: options.level() });
@@ -286,7 +310,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
     while (canStart()) {
       const request = queue.shift();
       if (request === undefined) return;
-      if (request.method === HELLO) respond(failure(request.id, 'BAD_REQUEST', HELLO_AGAIN_MESSAGE), { client: asker.name, method: HELLO });
+      if (request.method === HELLO) turnDown(request.id, HELLO_AGAIN, HELLO);
       else start(request);
     }
   };
@@ -294,17 +318,17 @@ const openConnection = (socket: Socket, context: Context): Connection => {
   const admit = (incoming: Incoming): void => {
     if (incoming.kind === 'overflow') {
       closeWith(failure(null, 'BAD_REQUEST', `The request is longer than ${limits.maxFrameBytes} bytes.`), { client: asker.name, method: UNKNOWN_METHOD });
+      raise({ method: UNKNOWN_METHOD, code: 'BAD_REQUEST' });
       return;
     }
     const request = readRequest(incoming);
     if (!request.ok) {
-      respond(failureFrom(null, request.error), { client: asker.name, method: UNKNOWN_METHOD });
+      turnDown(null, request.error, UNKNOWN_METHOD);
       return;
     }
     const { id, method } = request.value;
-    const base = { client: asker.name, method: methodName(method) };
-    if (!bucket.take()) respond(failure(id, 'RATE_LIMITED', RATE_MESSAGE), base);
-    else if (queue.size() >= limits.maxQueuedRequests) respond(failure(id, 'RATE_LIMITED', QUEUE_MESSAGE), base);
+    if (!bucket.take()) turnDown(id, OVER_RATE, method);
+    else if (queue.size() >= limits.maxQueuedRequests) turnDown(id, QUEUE_FULL, method);
     else {
       queue.push(request.value);
       pump();

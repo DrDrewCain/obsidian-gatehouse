@@ -168,6 +168,7 @@ const startBridge = async (world: World, setup: BridgeSetup = {}) => {
     dispatcher,
     activity: createActivityLog(logPathFor(world.runtimeDir, world.key), LIMITS.logMaxBytes, LIMITS.logMemoryEntries, () => undefined),
     clock: { now: () => Date.now() },
+    onEvent: () => undefined,
     onClientsChanged: (clients) => {
       if (clients.length > size) joins += 1;
       size = clients.length;

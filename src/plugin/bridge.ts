@@ -1,5 +1,6 @@
 import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import type { Dispatcher } from '../core/dispatcher';
+import type { LiveEvent } from '../core/events';
 import type { Clock } from '../core/ports';
 import { LIMITS, PROTOCOL_VERSION } from '../shared/protocol';
 import type { Level } from '../shared/protocol';
@@ -14,7 +15,7 @@ import type { BridgeServer } from '../transport/server';
 import { createQueue } from './queue';
 
 export type BridgeState = { readonly running: boolean; readonly problem: string | null; readonly clients: readonly string[] };
-export type BridgeDeps = { readonly homeDir: string; readonly uid: number | null; readonly vaultBasePath: string; readonly vaultName: string; readonly pluginVersion: string; readonly launcherSource: string; readonly level: () => Level; readonly dispatcher: Dispatcher; readonly clock: Clock; readonly onState: (state: BridgeState) => void };
+export type BridgeDeps = { readonly homeDir: string; readonly uid: number | null; readonly vaultBasePath: string; readonly vaultName: string; readonly pluginVersion: string; readonly launcherSource: string; readonly level: () => Level; readonly dispatcher: Dispatcher; readonly clock: Clock; readonly onState: (state: BridgeState) => void; readonly onEvent: (event: LiveEvent) => void };
 export type Bridge = { readonly apply: () => Promise<void>; readonly stop: () => Promise<void>; readonly state: () => BridgeState; readonly launcherCommand: () => string };
 
 const PLATFORM_PROBLEM = 'This platform is not supported.';
@@ -94,6 +95,7 @@ export const createBridge = (deps: BridgeDeps): Bridge => {
         dispatcher: deps.dispatcher,
         activity: createActivityLog(logPathFor(runtimeDir, vaultKey), LIMITS.logMaxBytes, LIMITS.logMemoryEntries, () => whileOpen({ problem: LOG_PROBLEM })),
         clock: deps.clock,
+        onEvent: deps.onEvent,
         onClientsChanged: (clients) => whileOpen({ clients }),
       }),
       descriptorPath: descriptorPathFor(runtimeDir, vaultKey),
