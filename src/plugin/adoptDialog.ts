@@ -1,15 +1,16 @@
 import { Modal } from 'obsidian';
 import type { App } from 'obsidian';
 import { ADOPT_NAME } from './adoptText';
+import type { AdoptionLine } from './adoptText';
 
 const ADOPT = 'Adopt';
 const CANCEL = 'Cancel';
 
 export class AdoptDialog extends Modal {
-  readonly #lines: readonly string[];
+  readonly #lines: readonly AdoptionLine[];
   readonly #adopt: () => void;
 
-  constructor(app: App, lines: readonly string[], adopt: () => void) {
+  constructor(app: App, lines: readonly AdoptionLine[], adopt: () => void) {
     super(app);
     this.#lines = lines;
     this.#adopt = adopt;
@@ -19,19 +20,22 @@ export class AdoptDialog extends Modal {
     const { contentEl, titleEl } = this;
     const doc = contentEl.ownerDocument;
     titleEl.textContent = ADOPT_NAME;
-    const lines = this.#lines.map((text) => {
+    const lines = this.#lines.map(({ text, fromNote }) => {
       const line = doc.createElement('p');
-      line.className = 'gatehouse-note';
+      line.className = fromNote ? 'gatehouse-note gatehouse-from-note' : 'gatehouse-note';
       line.textContent = text;
       return line;
     });
+    const adoption = doc.createElement('div');
+    adoption.className = 'gatehouse-adoption';
+    adoption.append(...lines);
     const choices = doc.createElement('div');
     choices.className = 'modal-button-container';
     choices.append(
       this.#choice(ADOPT, 'mod-cta gatehouse-choice', this.#adopt),
       this.#choice(CANCEL, 'gatehouse-choice', () => undefined),
     );
-    contentEl.replaceChildren(...lines, choices);
+    contentEl.replaceChildren(adoption, choices);
   }
 
   override onClose(): void {

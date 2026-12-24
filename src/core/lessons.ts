@@ -355,6 +355,8 @@ const scoreOf = ({ lesson, mtime }: LessonNote, match: number, now: number): num
   return Math.round(score * SCORE_STEPS) / SCORE_STEPS;
 };
 
+export const givenStatement = ({ statement }: Pick<Lesson, 'statement'>): string => cutText(statement, LIMITS.lessonStatementShown);
+
 export const matchLesson = (note: LessonNote, terms: readonly string[], now: number): ScoredLesson | null => {
   const { path, lesson } = note;
   if (lesson.retired) return null;
@@ -364,7 +366,7 @@ export const matchLesson = (note: LessonNote, terms: readonly string[], now: num
   return {
     path,
     title,
-    statement: cutText(lesson.statement, LIMITS.lessonStatementShown),
+    statement: givenStatement(lesson),
     level,
     helped,
     wrong,

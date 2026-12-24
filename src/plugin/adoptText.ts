@@ -1,21 +1,55 @@
+import { givenStatement } from '../core/lessons';
 import type { Lesson } from '../core/lessons';
+import { cutText } from '../core/search';
 import { visible } from './describe';
 import type { ListNote } from './settingsText';
+
+export type AdoptionLine = { readonly text: string; readonly fromNote: boolean };
 
 export const ADOPT_NAME = 'Adopt this note as a lesson';
 export const DROP_NAME = 'Stop treating this note as a lesson';
 
 const HOW_TO_ADOPT = `To adopt one, open it and run "Gatehouse: ${ADOPT_NAME}".`;
+const EVIDENCE_SHOWN = 600;
+const LONGER_LINE = "The note's statement is longer than this. Agents get only this part.";
 const CONFIRMED_LINE = 'This note says you confirmed it. Adopting it means you do.';
 
-export const adoptionLines = ({ title, level, helped, wrong, by, sources, confirmed }: Lesson): readonly string[] => [
-  `Title: ${visible(title)}`,
-  `Level: ${level}`,
-  `Helped ${helped}, wrong ${wrong}`,
-  `Written by: ${by === null ? 'not stated' : visible(by)}`,
-  `Sources: ${sources.length}`,
-  `Confirmed: ${confirmed ? 'yes' : 'no'}`,
-  ...(confirmed ? [CONFIRMED_LINE] : []),
+const own = (text: string): AdoptionLine => ({ text, fromNote: false });
+
+const shownText = (text: string): string => text.split('\n').map(visible).join('\n');
+
+const quoted = (text: string): AdoptionLine => ({ text: shownText(text), fromNote: true });
+
+const statementLines = (lesson: Lesson): readonly AdoptionLine[] => {
+  const given = givenStatement(lesson);
+  return [own('Agents would be given this statement:'), quoted(given), ...(given.length < lesson.statement.length ? [own(LONGER_LINE)] : [])];
+};
+
+const evidenceLines = ({ evidence }: Lesson): readonly AdoptionLine[] => {
+  if (evidence === '') return [];
+  const part = cutText(evidence, EVIDENCE_SHOWN);
+  const more = evidence.length - part.length;
+  return [own('Evidence in the note:'), quoted(part), ...(more === 0 ? [] : [own(`and ${more} more ${more === 1 ? 'character' : 'characters'}`)])];
+};
+
+const sourceLines = ({ sources }: Lesson, isLesson: (path: string) => boolean): readonly AdoptionLine[] =>
+  sources.length === 0
+    ? [own('Sources: none')]
+    : [
+        own('It says it rests on these lessons:'),
+        { text: sources.map((path) => `${visible(path)}${isLesson(path) ? '' : ' (not a lesson)'}`).join('\n'), fromNote: true },
+      ];
+
+export const adoptionLines = (lesson: Lesson, isLesson: (path: string) => boolean): readonly AdoptionLine[] => [
+  own(`Title: ${visible(lesson.title)}`),
+  own(`Level: ${lesson.level}`),
+  own(`Helped ${lesson.helped}, wrong ${lesson.wrong}`),
+  own(`The note says it was written by: ${lesson.by === null ? 'not stated' : visible(lesson.by)}`),
+  ...statementLines(lesson),
+  ...evidenceLines(lesson),
+  ...sourceLines(lesson, isLesson),
+  own(`Confirmed: ${lesson.confirmed ? 'yes' : 'no'}`),
+  ...(lesson.confirmed ? [own(CONFIRMED_LINE)] : []),
 ];
 
 const unadoptedText = (count: number): string =>

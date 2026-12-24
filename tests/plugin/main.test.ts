@@ -255,7 +255,7 @@ describe('the commands that adopt and drop a lesson', () => {
   const ADOPT = 'Adopt this note as a lesson';
   const DROP = 'Stop treating this note as a lesson';
   const PATH = 'Lessons/a.md';
-  const LESSON = '---\ngatehouse: lesson\nlevel: 1\nhelped: 4\nconfirmed: true\n---\n# <b>T</b>\n\nAlpha.\n\n## Sources\n\n- [[Lessons/x]]\n';
+  const LESSON = '---\ngatehouse: lesson\nlevel: 1\nhelped: 4\nconfirmed: true\n---\n# <b>T</b>\n\nAlpha.\n\n## Sources\n\n- [[Lessons/x]]\n- [[Lessons/y]]\n- [[Lessons/b]]\n';
 
   const load = async (adoptedLessons: readonly string[] = [], active: string | null = PATH, settings: Record<string, unknown> = {}): Promise<World> => {
     const world = makeWorld('off');
@@ -284,21 +284,25 @@ describe('the commands that adopt and drop a lesson', () => {
   const saved = (world: World): readonly unknown[] => world.controls.savedData();
 
   it('shows what agents would be given, as text, and adopts at Adopt alone', async () => {
-    const world = await load();
+    const world = await load(['Lessons/b.md', 'Notes/y.md']);
     const modal = await dialog(world);
     expect(modal.titleEl.textContent).toBe('Adopt this note as a lesson');
     expect(modal.contentEl.all('gatehouse-note').map(({ textContent }) => textContent)).toEqual([
       'Title: <b>T</b>',
       'Level: 1',
       'Helped 4, wrong 0',
-      'Written by: not stated',
-      'Sources: 1',
+      'The note says it was written by: not stated',
+      'Agents would be given this statement:',
+      'Alpha.',
+      'It says it rests on these lessons:',
+      'Lessons/x.md (not a lesson)\nLessons/y.md (not a lesson)\nLessons/b.md',
       'Confirmed: yes',
       'This note says you confirmed it. Adopting it means you do.',
     ]);
+    expect(modal.contentEl.all('gatehouse-adoption').map((part) => part.all('gatehouse-from-note').length)).toEqual([2]);
     expect(modal.contentEl.all('gatehouse-choice').map(({ textContent }) => textContent)).toEqual(['Adopt', 'Cancel']);
     await choose(modal, 'Adopt');
-    expect([modal.isOpen, saved(world), takeNotices()]).toEqual([false, [{ ...STORED, adoptedLessons: [PATH] }], ['Gatehouse: Agents are now given this lesson.']]);
+    expect([modal.isOpen, saved(world), takeNotices()]).toEqual([false, [{ ...STORED, adoptedLessons: ['Lessons/b.md', 'Notes/y.md', PATH] }], ['Gatehouse: Agents are now given this lesson.']]);
   });
 
   it('adopts nothing at Cancel, nor when the dialog is closed', async () => {

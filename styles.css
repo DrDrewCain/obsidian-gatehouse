@@ -151,6 +151,21 @@
   font-size: var(--font-ui-smaller);
 }
 
+p.gatehouse-from-note {
+  padding-inline-start: var(--size-4-2);
+  border-inline-start: 2px solid var(--background-modifier-border);
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.gatehouse-adoption {
+  max-height: 50vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 p.gatehouse-note {
   margin: var(--size-4-1) 0;
 }
