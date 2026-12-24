@@ -184,8 +184,10 @@ const runSafely = async <T>(work: Work<T>): Promise<Done<T>> => {
   }
 };
 
-const pathGivenIn = (params: unknown): string | null => {
-  const path = isRecord(params) ? params['path'] : null;
+const METHODS_WITH_PATH: readonly string[] = ['notes.read', 'notes.open', 'notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'lessons.mark'] satisfies readonly DispatchMethod[];
+
+const pathGivenIn = (method: string, params: unknown): string | null => {
+  const path = METHODS_WITH_PATH.includes(method) && isRecord(params) ? params['path'] : null;
   return typeof path === 'string' && path !== '' && path.length <= LIMITS.maxPathLength ? path : null;
 };
 
@@ -734,7 +736,7 @@ export const createDispatcher = (deps: DispatcherDeps): Dispatcher => {
       const refused: Settled<unknown> = { outcome: err(method === 'hello' ? HELLO_AGAIN : UNKNOWN_METHOD), path: null, changeId: null };
       return Promise.resolve(conclude(deps, agent, 'unknown', refused));
     }
-    const task = (): Promise<Handled> => settle(deps, agent, method, pathGivenIn(params), () => admitAgent(deps, journal, asker, method, params));
+    const task = (): Promise<Handled> => settle(deps, agent, method, pathGivenIn(method, params), () => admitAgent(deps, journal, asker, method, params));
     return requiredLevel(method) === 'edit' ? inTurn(task) : task();
   };
 

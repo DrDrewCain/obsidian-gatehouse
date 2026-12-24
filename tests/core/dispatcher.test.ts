@@ -807,6 +807,23 @@ describe('events', () => {
     expect(world.events).toEqual([{ kind: 'result', time: START_ISO, origin: 'agent', client: CLIENT, method, path: params.path, ok: false, code, changeId: null }]);
   });
 
+  it.each(['vault.info', 'notes.list', 'notes.search', 'changes.list', 'changes.undo', 'lessons.recall', 'lessons.remember', 'lessons.review', 'made.up'])(
+    'names no path for a refused %s, which takes none',
+    async (method) => {
+      const world = createWorld();
+      const handled = await world.handle(method, { path: 'Private/keys.md' });
+      expect(handled.path).toBeNull();
+      expect(world.events).toMatchObject([{ kind: 'result', path: null, ok: false, code: 'BAD_REQUEST' }]);
+    },
+  );
+
+  it.each(['notes.read', 'notes.open', 'notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'lessons.mark'])(
+    'names the path of a refused %s, which takes one',
+    async (method) => {
+      expect((await createWorld({ level: 'off' }).handle(method, { path: 'Notes/a.md', extra: 1 })).path).toBe('Notes/a.md');
+    },
+  );
+
   it('carries a refused path of the greatest length', async () => {
     const world = createWorld({ level: 'off' });
     const path = 'a'.repeat(LIMITS.maxPathLength);
