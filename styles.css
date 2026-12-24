@@ -1,0 +1,135 @@
+.gatehouse-live {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+}
+
+.gatehouse-live .gatehouse-heading {
+  margin: var(--size-4-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+}
+
+.gatehouse-live ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gatehouse-client,
+.gatehouse-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-2);
+  margin: 0;
+  padding: var(--size-4-1) 0;
+}
+
+.gatehouse-client {
+  flex-wrap: wrap;
+}
+
+.gatehouse-line {
+  border-bottom: var(--border-width) solid var(--background-modifier-border);
+}
+
+.gatehouse-dot {
+  flex: none;
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 50%;
+}
+
+.gatehouse-name {
+  flex: none;
+  max-width: 40%;
+  overflow-wrap: anywhere;
+  font-weight: var(--font-semibold);
+}
+
+.gatehouse-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gatehouse-words {
+  white-space: pre-wrap;
+}
+
+.gatehouse-doing,
+.gatehouse-empty {
+  min-width: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.gatehouse-refused .gatehouse-text {
+  color: var(--text-error);
+}
+
+.gatehouse-live button.gatehouse-path {
+  display: inline;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-accent);
+  font-size: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: var(--cursor-link);
+}
+
+.gatehouse-live button.gatehouse-path:hover {
+  color: var(--text-accent-hover);
+  text-decoration: underline;
+}
+
+.gatehouse-live button.gatehouse-path:focus-visible {
+  box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.gatehouse-live button.gatehouse-undo {
+  flex: none;
+  height: auto;
+  padding: var(--size-2-1) var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+}
+
+.gatehouse-colour-0 {
+  background-color: var(--color-red);
+}
+
+.gatehouse-colour-1 {
+  background-color: var(--color-orange);
+}
+
+.gatehouse-colour-2 {
+  background-color: var(--color-yellow);
+}
+
+.gatehouse-colour-3 {
+  background-color: var(--color-green);
+}
+
+.gatehouse-colour-4 {
+  background-color: var(--color-cyan);
+}
+
+.gatehouse-colour-5 {
+  background-color: var(--color-blue);
+}
+
+.gatehouse-colour-6 {
+  background-color: var(--color-purple);
+}
+
+.gatehouse-colour-7 {
+  background-color: var(--color-pink);
+}
