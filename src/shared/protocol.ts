@@ -28,6 +28,8 @@ export const LIMITS = {
   journalMaxBytes: 8388608,
   maxConnections: 4,
   helloTimeoutMs: 3000,
+  acceptedHellosPerWindow: 10,
+  helloWindowMs: 10000,
   clientHelloTimeoutMs: 10000,
   clientReplyTimeoutMs: 60000,
   maxQueuedRequests: 16,

@@ -13,10 +13,10 @@ import type { Result } from '../shared/result';
 import type { ActivityEntry, ActivityLog } from './activityLog';
 import { UNKNOWN_CLIENT, cleanClientName } from './clientName';
 import { createFrameDecoder, encodeFrame } from './frames';
-import { createTokenBucket } from './rateLimit';
+import { createTokenBucket, createWindow } from './rateLimit';
 import { checkSocketPath } from './runtimeDir';
 
-export type ServerLimits = { readonly maxFrameBytes: number; readonly maxConnections: number; readonly helloTimeoutMs: number; readonly maxQueuedRequests: number; readonly rateCapacity: number; readonly rateRefillPerSecond: number; readonly staleSocketProbeMs: number };
+export type ServerLimits = { readonly maxFrameBytes: number; readonly maxConnections: number; readonly helloTimeoutMs: number; readonly maxQueuedRequests: number; readonly rateCapacity: number; readonly rateRefillPerSecond: number; readonly staleSocketProbeMs: number; readonly acceptedHellosPerWindow: number; readonly helloWindowMs: number };
 
 export const DEFAULT_SERVER_LIMITS: ServerLimits = {
   maxFrameBytes: LIMITS.maxFrameBytes,
@@ -26,6 +26,8 @@ export const DEFAULT_SERVER_LIMITS: ServerLimits = {
   rateCapacity: LIMITS.rateCapacity,
   rateRefillPerSecond: LIMITS.rateRefillPerSecond,
   staleSocketProbeMs: LIMITS.staleSocketProbeMs,
+  acceptedHellosPerWindow: LIMITS.acceptedHellosPerWindow,
+  helloWindowMs: LIMITS.helloWindowMs,
 };
 
 export type BridgeServerOptions = {
@@ -55,6 +57,7 @@ const HELLO_AGAIN: BridgeError = { code: 'BAD_REQUEST', message: 'hello is sent 
 const NOT_UTF8: BridgeError = { code: 'BAD_REQUEST', message: 'The request is not valid UTF-8.' };
 const OVER_RATE: BridgeError = { code: 'RATE_LIMITED', message: 'Too many requests. Wait a moment and try again.' };
 const QUEUE_FULL: BridgeError = { code: 'RATE_LIMITED', message: 'Too many requests are waiting on this connection.' };
+const HELLOS_MESSAGE = 'Too many connections in a short time. Wait a moment and try again.';
 const CONNECTIONS_MESSAGE = 'Too many connections are open.';
 const TOO_LARGE_MESSAGE = 'The reply is too large to send. Ask for less.';
 const STARTS_ONCE_MESSAGE = 'A bridge server starts once. Create a new one to start again.';
@@ -62,6 +65,7 @@ const STOPPED_MESSAGE = 'The bridge was stopped while it was starting.';
 
 type Incoming = { readonly kind: 'line'; readonly text: string } | { readonly kind: 'unreadable' } | { readonly kind: 'overflow' };
 type EntryBase = { readonly client: string; readonly method: string; readonly path?: string; readonly changeId?: string };
+type RaiseRefusal = (client: string, method: string, code: ErrorCode) => void;
 type Refused = { readonly method: string; readonly code: ErrorCode };
 type Settled = { readonly reply: ResponseFrame; readonly base: EntryBase };
 type Sent = { readonly frame: ResponseFrame; readonly line: string };
@@ -74,6 +78,7 @@ type Context = {
   readonly limits: ServerLimits;
   readonly joined: (socket: Socket, name: string) => string;
   readonly left: (socket: Socket) => void;
+  readonly mayGreet: () => boolean;
 };
 
 const OVERFLOW: Incoming = { kind: 'overflow' };
@@ -204,13 +209,28 @@ const endThenWait = (socket: Socket, line: string, deadlineMs: number): void => 
   socket.end(line);
 };
 
+const createRefusalEvents = ({ clock, onEvent }: BridgeServerOptions): RaiseRefusal => {
+  const raisedAt = new Map<ErrorCode, number>();
+  return (client, method, code) => {
+    const now = clock.now();
+    const last = raisedAt.get(code);
+    if (last !== undefined && now >= last && now - last < REFUSAL_EVENT_MS) return;
+    raisedAt.set(code, now);
+    try {
+      onEvent({ kind: 'result', time: new Date(now).toISOString(), origin: 'agent', client, method: eventMethod(method), path: null, ok: false, code, changeId: null });
+    } catch {
+      return;
+    }
+  };
+};
+
 const openConnection = (socket: Socket, context: Context): Connection => {
   const { options, limits } = context;
   const decoder = createFrameDecoder(limits.maxFrameBytes);
   const bucket = createTokenBucket(limits.rateCapacity, limits.rateRefillPerSecond, options.clock);
   const inbox = createFifo<Incoming>();
   const queue = createFifo<RequestFrame>();
-  const raisedAt = new Map<ErrorCode, number>();
+  const raiseRefusal = createRefusalEvents(options);
   let phase: Phase = 'greeting';
   let asker = NOBODY;
   let busy = false;
@@ -219,17 +239,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
 
   const record = (base: EntryBase, frame: ResponseFrame): void => options.activity.record(entryFor(options.clock, base, frame));
 
-  const raise = ({ method, code }: Refused): void => {
-    const now = options.clock.now();
-    const last = raisedAt.get(code);
-    if (last !== undefined && now >= last && now - last < REFUSAL_EVENT_MS) return;
-    raisedAt.set(code, now);
-    try {
-      options.onEvent({ kind: 'result', time: new Date(now).toISOString(), origin: 'agent', client: asker.name, method: eventMethod(method), path: null, ok: false, code, changeId: null });
-    } catch {
-      return;
-    }
-  };
+  const raise = ({ method, code }: Refused): void => raiseRefusal(asker.name, method, code);
 
   const clearHelloTimer = (): void => {
     clearTimeout(helloTimer);
@@ -279,7 +289,8 @@ const openConnection = (socket: Socket, context: Context): Connection => {
 
   const greet = (incoming: Incoming): void => {
     const verdict = judgeHello(incoming, options.token);
-    if (verdict.kind === 'welcome') welcome(verdict.id, verdict.name);
+    if (verdict.kind === 'welcome' && context.mayGreet()) welcome(verdict.id, verdict.name);
+    else if (verdict.kind === 'welcome') closeWith(failure(verdict.id, 'RATE_LIMITED', HELLOS_MESSAGE), { client: verdict.name, method: HELLO });
     else closeWith(failure(verdict.id, 'UNAUTHORIZED', UNAUTHORIZED_MESSAGE), verdict.base);
   };
 
@@ -478,7 +489,17 @@ export const createBridgeServer = (options: BridgeServerOptions): BridgeServer =
     }
   };
 
+  const hellos = createWindow(limits.acceptedHellosPerWindow, limits.helloWindowMs, options.clock);
+  const raiseRefusal = createRefusalEvents(options);
+
+  const mayGreet = (): boolean => {
+    if (hellos.take()) return true;
+    raiseRefusal(UNKNOWN_CLIENT, HELLO, 'RATE_LIMITED');
+    return false;
+  };
+
   const context: Context = {
+    mayGreet,
     options,
     limits,
     joined: (socket, name) => {

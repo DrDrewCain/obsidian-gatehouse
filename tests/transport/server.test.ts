@@ -378,6 +378,8 @@ describe('server limits', () => {
       rateCapacity: LIMITS.rateCapacity,
       rateRefillPerSecond: LIMITS.rateRefillPerSecond,
       staleSocketProbeMs: LIMITS.staleSocketProbeMs,
+      acceptedHellosPerWindow: LIMITS.acceptedHellosPerWindow,
+      helloWindowMs: LIMITS.helloWindowMs,
     });
   });
 });
@@ -788,6 +790,72 @@ describe('a second hello in its turn', () => {
       failure(3, 'BAD_REQUEST', HELLO_AGAIN_MESSAGE),
       { id: 4, ok: true, result: { echo: 'notes.read' } },
     ]);
+  });
+});
+
+describe('a client that connects again and again', () => {
+  const HELLOS_MESSAGE = 'Too many connections in a short time. Wait a moment and try again.';
+
+  const visit = async (socketPath: string, token = TOKEN, name = 'churn'): Promise<unknown> => {
+    const client = connect(socketPath);
+    client.send(helloFrame(1, token, name));
+    const reply = await client.next('hello reply');
+    client.socket.destroy();
+    await client.gone();
+    return reply;
+  };
+
+  const visits = async (socketPath: string, count: number, token = TOKEN): Promise<readonly unknown[]> => {
+    const replies: unknown[] = [];
+    for (let index = 0; index < count; index += 1) replies.push(await visit(socketPath, token));
+    return replies;
+  };
+
+  const accepted = (replies: readonly unknown[]): number => replies.filter((reply) => typeof reply === 'object' && reply !== null && 'ok' in reply && reply.ok === true).length;
+
+  it('is let in ten times in ten seconds and then refused, logged and closed', async () => {
+    const { socketPath, log, clients } = await startBridge({ limits: { acceptedHellosPerWindow: 10 } });
+    expect(accepted(await visits(socketPath, 10))).toBe(10);
+    const joins = clients.calls.filter((names) => names.length === 1).length;
+    const client = connect(socketPath);
+    client.sendRaw([helloFrame(7, TOKEN, 'churn <x>'), requestFrame(8)].map(lineOf).join(''));
+    expect(await client.next()).toEqual(failure(7, 'RATE_LIMITED', HELLOS_MESSAGE));
+    await client.closed();
+    expect(log.entries()).toEqual([entry('churn x', 'hello', { ok: false, code: 'RATE_LIMITED' })]);
+    expect([joins, clients.calls.filter((names) => names.length === 1).length]).toEqual([10, 10]);
+  });
+
+  it('is let in again once the first of the ten is ten seconds old', async () => {
+    const time = manualClock();
+    const { socketPath } = await startBridge({ clock: time.clock, limits: { acceptedHellosPerWindow: 2 } });
+    await visits(socketPath, 1);
+    time.advance(6000);
+    await visits(socketPath, 1);
+    time.advance(3999);
+    expect(accepted(await visits(socketPath, 1))).toBe(0);
+    time.advance(1);
+    expect(accepted(await visits(socketPath, 2))).toBe(1);
+    time.advance(6000);
+    expect(accepted(await visits(socketPath, 2))).toBe(1);
+  });
+
+  it('is counted by the hellos that were accepted, and a wrong token is told nothing else', async () => {
+    const { socketPath } = await startBridge({ limits: { acceptedHellosPerWindow: 1 } });
+    await visits(socketPath, 3, WRONG_TOKEN);
+    expect(accepted(await visits(socketPath, 1))).toBe(1);
+    expect(await visits(socketPath, 1, WRONG_TOKEN)).toEqual([failure(1, 'UNAUTHORIZED', UNAUTHORIZED_MESSAGE)]);
+  });
+
+  it('raises one event a second for those refusals, under the name unknown', async () => {
+    const time = manualClock();
+    const { socketPath, events } = await startBridge({ clock: time.clock, limits: { acceptedHellosPerWindow: 1 } });
+    await visits(socketPath, 5);
+    time.advance(999);
+    await visits(socketPath, 2);
+    time.advance(1);
+    await visits(socketPath, 2);
+    const refusal = (ms: number): LiveEvent => ({ kind: 'result', time: new Date(START_TIME + ms).toISOString(), origin: 'agent', client: 'unknown', method: 'unknown', path: null, ok: false, code: 'RATE_LIMITED', changeId: null });
+    expect(events).toEqual([refusal(0), refusal(1000)]);
   });
 });
 
