@@ -14,6 +14,7 @@
     "check:source": "oxlint -c .oxlintrc.json --type-aware --disable-nested-config --format json src | node scripts/check-source.mjs",
     "test": "vitest run",
     "build": "node build.mjs",
+    "build:brain": "node dev/build-brain.mjs",
     "check:bundles": "node scripts/check-bundles.mjs",
     "check": "pnpm typecheck && pnpm lint && pnpm check:source && pnpm test && pnpm build && pnpm check:bundles"
   },
