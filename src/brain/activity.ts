@@ -1,7 +1,8 @@
 import type { LiveEvent, RequestEvent, ResultEvent } from '../core/events';
 import { LIMITS } from '../shared/protocol';
+import type { StageChange } from './change';
 import { clampUnit, easeOut, smooth, smoother, swell } from './ease';
-import { indexOfPath } from './graph';
+import { indexOfPath, neighboursOf } from './graph';
 import type { BrainGraph } from './graph';
 
 export const PERSON_COLOUR = -1;
@@ -33,6 +34,8 @@ export type AgentFrame = {
   readonly progress: number;
   readonly presence: number;
   readonly heat: number;
+  readonly light: number;
+  readonly berth: number;
 };
 
 export type PulseFrame = {
@@ -67,6 +70,7 @@ export type Activity = {
   readonly push: (event: LiveEvent) => void;
   readonly setClients: (names: readonly string[]) => void;
   readonly setStill: (still: boolean) => void;
+  readonly rebase: (change: StageChange) => void;
   readonly frame: (now: number) => BrainFrame;
 };
 
@@ -80,12 +84,15 @@ export type ActivityOptions = {
 type Mutable<Type> = { -readonly [Key in keyof Type]: Type[Key] };
 type OpenPool<Item> = { count: number; items: Mutable<Item>[] };
 
-type Leg = { readonly from: number | null; readonly to: number; readonly start: number; readonly end: number };
+type Leg = { readonly id: number; readonly from: number | null; readonly to: number; readonly start: number; readonly end: number };
+type Loss = { readonly from: number | null; readonly to: number | null; readonly progress: number; readonly light: number; readonly at: number };
 
 type Agent = {
   readonly name: string;
   readonly colour: number;
   legs: readonly Leg[];
+  loss: Loss | null;
+  berth: number;
   present: boolean;
   turnedAt: number;
   presenceBefore: number;
@@ -94,13 +101,19 @@ type Agent = {
 };
 
 type EffectKind = 'arrival' | 'read' | 'change' | 'refusal';
-type Effect = { readonly kind: EffectKind; readonly node: number; readonly at: number; readonly colour: number };
+type Reach = { readonly nodes: readonly number[]; readonly links: readonly number[]; readonly share: number };
+type Effect = { readonly kind: EffectKind; readonly node: number; readonly at: number; readonly colour: number; readonly leg: number | null; reach: Reach | null };
+type Arrival = { readonly at: number; readonly leg: number | null };
+type Unplaced = { readonly event: LiveEvent; readonly at: number };
 type Glow = { readonly peak: number; readonly attack: number; readonly life: number };
 
 const TRAVEL_MS = 950;
 const WAITING_MAX = 3;
 const JOIN_MS = 900;
 const LEAVE_MS = 1400;
+const LOSS_MS = 1400;
+const UNPLACED_MS = 3000;
+const UNPLACED_MAX = 32;
 const WARM_MS = 250;
 const ARRIVAL_LEAD_MS = 150;
 const RIPPLE_WAIT_MS = 130;
@@ -144,17 +157,29 @@ const legAt = (legs: readonly Leg[], now: number): Leg | null => {
   return current;
 };
 
+const lossEnd = ({ loss }: Agent): number => (loss === null ? Number.NEGATIVE_INFINITY : loss.at + LOSS_MS);
+
+const lightOfSpark = (agent: Agent, now: number): number => {
+  const { loss } = agent;
+  if (loss === null) return 1;
+  if (now < lossEnd(agent)) return loss.light * (1 - smooth((now - loss.at) / LOSS_MS));
+  return smooth((now - lossEnd(agent)) / JOIN_MS);
+};
+
 const shareOfRipple = (links: number): number => 1 / Math.sqrt(1 + links / 40);
 
-export const createActivity = ({ graph, colourOf, clock, still: startStill = false }: ActivityOptions): Activity => {
-  const energy = new Float32Array(graph.nodes.length);
-  const tint = new Int16Array(graph.nodes.length);
+export const createActivity = ({ graph: opening, colourOf, clock, still: startStill = false }: ActivityOptions): Activity => {
+  let graph = opening;
+  let energy = new Float32Array(graph.nodes.length);
+  let tint = new Int16Array(graph.nodes.length);
   const agents: OpenPool<AgentFrame> = { count: 0, items: [] };
   const pulses: OpenPool<PulseFrame> = { count: 0, items: [] };
   const flares: OpenPool<FlareFrame> = { count: 0, items: [] };
   const output: Mutable<BrainFrame> = { energy, tint, agents, pulses, flares, resting: true };
   const present = new Map<string, Agent>();
   let effects: Effect[] = [];
+  let unplaced: readonly Unplaced[] = [];
+  let legsMade = 0;
   let still = startStill;
 
   const nextAgent = (): Mutable<AgentFrame> => {
@@ -162,7 +187,7 @@ export const createActivity = ({ graph, colourOf, clock, still: startStill = fal
     agents.count += 1;
     const kept = agents.items[slot];
     if (kept !== undefined) return kept;
-    const made: Mutable<AgentFrame> = { name: '', colour: 0, from: null, to: null, progress: 1, presence: 0, heat: 0 };
+    const made: Mutable<AgentFrame> = { name: '', colour: 0, from: null, to: null, progress: 1, presence: 0, heat: 0, light: 1, berth: 0 };
     agents.items.push(made);
     return made;
   };
@@ -204,6 +229,8 @@ export const createActivity = ({ graph, colourOf, clock, still: startStill = fal
       name,
       colour: colourOf(name),
       legs: [],
+      loss: null,
+      berth: 0,
       present: true,
       turnedAt: now,
       presenceBefore: 0,
@@ -219,64 +246,174 @@ export const createActivity = ({ graph, colourOf, clock, still: startStill = fal
     agent.activeAt = now;
   };
 
-  const add = (effect: Effect): void => {
-    if (effects.some(({ kind, node, at, colour }) => kind === effect.kind && node === effect.node && at === effect.at && colour === effect.colour)) return;
-    if (effects.length >= EFFECTS_MAX) effects.shift();
-    effects.push(effect);
+  const makeLeg = (from: number | null, to: number, start: number, end: number): Leg => {
+    legsMade += 1;
+    return { id: legsMade, from, to, start, end };
   };
 
-  const send = (agent: Agent, node: number, now: number): number => {
+  const add = (kind: EffectKind, node: number, { at, leg }: Arrival, colour: number): void => {
+    if (effects.some((effect) => kind === effect.kind && node === effect.node && at === effect.at && colour === effect.colour)) return;
+    if (effects.length >= EFFECTS_MAX) effects.shift();
+    effects.push({ kind, node, at, colour, leg, reach: null });
+  };
+
+  const send = (agent: Agent, node: number, now: number): Arrival => {
     const current = legAt(agent.legs, now);
     const waiting = agent.legs.filter((leg) => leg.start > now && leg !== current);
     const kept = current === null ? [] : [current, ...(waiting.length >= WAITING_MAX ? [] : waiting)];
     const last = kept.at(-1);
     if (last?.to === node) {
       agent.legs = kept;
-      return Math.max(now, last.end);
+      return { at: Math.max(now, last.end), leg: last.id };
     }
-    const start = Math.max(now, last?.end ?? now);
+    const start = Math.max(now, last?.end ?? now, lossEnd(agent));
     const ahead = kept.filter((leg) => leg.end > now).length;
-    const end = start + (still ? 0 : TRAVEL_MS / (1 + ahead));
-    agent.legs = [...kept, { from: last?.to ?? null, to: node, start, end }];
-    return end;
+    const leg = makeLeg(last?.to ?? null, node, start, start + (still ? 0 : TRAVEL_MS / (1 + ahead)));
+    agent.legs = [...kept, leg];
+    return { at: leg.end, leg: leg.id };
   };
 
-  const arrivalAt = (agent: Agent | undefined, node: number, now: number): number => {
-    const legs = agent?.legs.filter((leg) => leg.to === node) ?? [];
-    return still ? now : Math.max(now, legs.at(-1)?.end ?? now);
+  const arrivalAt = (agent: Agent | undefined, node: number, now: number): Arrival => {
+    const leg = agent?.legs.filter(({ to }) => to === node).at(-1);
+    if (leg === undefined || leg.end <= now) return { at: now, leg: null };
+    return { at: leg.end, leg: leg.id };
   };
 
-  const pushRequest = (event: RequestEvent, node: number | null, now: number): void => {
-    if (event.origin === 'person') {
-      if (node !== null) add({ kind: 'arrival', node, at: now, colour: PERSON_COLOUR });
-      return;
-    }
-    const agent = join(event.client, now);
-    warm(agent, now);
-    if (node === null) return;
-    const arrival = send(agent, node, now);
-    add({ kind: 'arrival', node, at: Math.max(now, arrival - ARRIVAL_LEAD_MS), colour: agent.colour });
+  const agentOf = (event: LiveEvent): Agent | undefined => (event.origin === 'agent' ? present.get(event.client) : undefined);
+
+  const colourFor = (event: LiveEvent): number => (event.origin === 'person' ? PERSON_COLOUR : agentOf(event)?.colour ?? colourOf(event.client));
+
+  const showRequest = (event: RequestEvent, node: number, now: number): void => {
+    const agent = agentOf(event);
+    const arrival = agent === undefined ? { at: now, leg: null } : send(agent, node, now);
+    const lead = agent === undefined ? 0 : ARRIVAL_LEAD_MS;
+    add('arrival', node, { at: Math.max(now, arrival.at - lead), leg: arrival.leg }, colourFor(event));
   };
 
-  const pushResult = (event: ResultEvent, node: number | null, now: number): void => {
-    const agent = event.origin === 'agent' ? present.get(event.client) : undefined;
-    if (agent !== undefined) warm(agent, now);
-    if (node === null) return;
-    const at = arrivalAt(agent, node, now);
+  const showResult = (event: ResultEvent, node: number, now: number): void => {
+    const arrival = arrivalAt(agentOf(event), node, now);
     if (!event.ok) {
-      add({ kind: 'refusal', node, at, colour: REFUSAL_COLOUR });
+      add('refusal', node, arrival, REFUSAL_COLOUR);
       return;
     }
     const kind = METHOD_EFFECTS[event.method];
-    if (kind === 'none') return;
-    add({ kind, node, at, colour: event.origin === 'person' ? PERSON_COLOUR : agent?.colour ?? colourOf(event.client) });
+    if (kind !== 'none') add(kind, node, arrival, colourFor(event));
   };
+
+  const showEvent = (event: LiveEvent, node: number, now: number): void => {
+    if (event.kind === 'request') showRequest(event, node, now);
+    else showResult(event, node, now);
+  };
+
+  const greet = (event: LiveEvent, now: number): void => {
+    if (event.origin === 'agent' && event.kind === 'request') join(event.client, now);
+    const agent = agentOf(event);
+    if (agent !== undefined) warm(agent, now);
+  };
+
+  const isOvertaken = (waiting: LiveEvent, event: LiveEvent): boolean =>
+    event.kind === 'request' && waiting.kind === 'request' && waiting.origin === event.origin && waiting.client === event.client;
 
   const push = (event: LiveEvent): void => {
     const now = clock();
+    greet(event, now);
+    if (event.path === null) return;
+    unplaced = unplaced.filter((waiting) => !isOvertaken(waiting.event, event));
     const node = indexOfPath(graph, event.path);
-    if (event.kind === 'request') pushRequest(event, node, now);
-    else pushResult(event, node, now);
+    if (node === null) unplaced = [...unplaced, { event, at: now }].slice(-UNPLACED_MAX);
+    else showEvent(event, node, now);
+  };
+
+  const showUnplaced = (now: number): void => {
+    const waiting = unplaced.filter(({ at }) => now - at < UNPLACED_MS);
+    unplaced = waiting.filter(({ event }) => indexOfPath(graph, event.path) === null);
+    for (const { event } of waiting) {
+      const node = indexOfPath(graph, event.path);
+      if (node !== null) showEvent(event, node, now);
+    }
+  };
+
+  const moveReach = ({ nodes, links, share }: Reach, change: StageChange, linkMoved: ReadonlyMap<number, number>): Reach => {
+    const kept = nodes.flatMap((node, slot) => {
+      const to = change.moved[node] ?? -1;
+      return to < 0 ? [] : [{ node: to, link: linkMoved.get(links[slot] ?? -1) ?? -1 }];
+    });
+    return { nodes: kept.map(({ node }) => node), links: kept.map(({ link }) => link), share };
+  };
+
+  const moveEffects = (change: StageChange): void => {
+    const linkMoved = new Map([...change.linkCarry.entries()].map(([index, from]) => [from, index]));
+    effects = effects.flatMap((effect) => {
+      const node = change.moved[effect.node] ?? -1;
+      return node < 0 ? [] : [{ ...effect, node, reach: effect.reach === null ? null : moveReach(effect.reach, change, linkMoved) }];
+    });
+  };
+
+  const dropWaitingLight = (leg: Leg, now: number): void => {
+    effects = effects.filter((effect) => effect.leg !== leg.id || effect.at <= now);
+  };
+
+  const progressOf = (leg: Leg, now: number): number =>
+    still || leg.end <= leg.start ? 1 : smoother((now - leg.start) / (leg.end - leg.start));
+
+  const lose = (agent: Agent, current: Leg, onward: Leg | undefined, now: number): void => {
+    if (agent.loss !== null) agent.berth += 1;
+    agent.loss = { from: current.from, to: current.to, progress: progressOf(current, now), light: lightOfSpark(agent, now), at: now };
+    dropWaitingLight(current, now);
+    if (onward === undefined) {
+      agent.legs = [];
+      return;
+    }
+    const start = lossEnd(agent);
+    const leg = { ...onward, from: null, start, end: start + (still ? 0 : TRAVEL_MS) };
+    agent.legs = [leg];
+    effects = effects.map((effect) => (effect.leg === leg.id ? { ...effect, at: effect.at + leg.end - onward.end } : effect));
+  };
+
+  const moveAgent = (agent: Agent, { moved, living }: StageChange, now: number): void => {
+    const nodeAfter = (node: number | null): number | null => {
+      const to = node === null ? -1 : moved[node] ?? -1;
+      return to < 0 ? null : to;
+    };
+    if (agent.loss !== null) agent.loss = { ...agent.loss, from: nodeAfter(agent.loss.from), to: nodeAfter(agent.loss.to) };
+    const legs = agent.legs.flatMap((leg): readonly Leg[] => {
+      const to = nodeAfter(leg.to);
+      return to === null ? [] : [{ ...leg, from: nodeAfter(leg.from), to }];
+    });
+    const current = still ? legs.at(-1) ?? null : legAt(legs, now);
+    if (current === null) {
+      agent.legs = [];
+      return;
+    }
+    const waiting = legs.filter((leg) => leg !== current && leg.start > now);
+    for (const leg of waiting) {
+      if (leg.to >= living) dropWaitingLight(leg, now);
+    }
+    const onward = waiting.filter((leg) => leg.to < living);
+    if (current.to >= living && now >= lossEnd(agent)) {
+      lose(agent, current, onward.at(-1), now);
+      return;
+    }
+    if (current.to >= living) dropWaitingLight(current, now);
+    const kept: Leg[] = current.to >= living ? [] : [current];
+    for (const leg of onward) {
+      const from = kept.at(-1)?.to ?? null;
+      if (from !== leg.to) kept.push({ ...leg, from });
+    }
+    agent.legs = kept;
+  };
+
+  const rebase = (change: StageChange): void => {
+    const now = clock();
+    const tints = tint;
+    graph = change.graph;
+    energy = new Float32Array(change.carry.length);
+    tint = Int16Array.from(change.carry, (from) => (from < 0 ? 0 : tints[from] ?? 0));
+    output.energy = energy;
+    output.tint = tint;
+    moveEffects(change);
+    for (const agent of present.values()) moveAgent(agent, change, now);
+    showUnplaced(now);
   };
 
   const setClients = (names: readonly string[]): void => {
@@ -291,21 +428,26 @@ export const createActivity = ({ graph, colourOf, clock, still: startStill = fal
     tint[node] = colour;
   };
 
+  const reachOf = (node: number): Reach => {
+    const near = neighboursOf(graph, node);
+    return { nodes: near.map((neighbour) => neighbour.node), links: near.map(({ link }) => link), share: shareOfRipple(near.length) };
+  };
+
   const ripple = (effect: Effect, age: number): void => {
-    const { start, node: neighbour, link } = graph.adjacency;
-    const from = start[effect.node] ?? 0;
-    const to = start[effect.node + 1] ?? 0;
-    const share = shareOfRipple(to - from);
+    const reach = effect.reach ?? reachOf(effect.node);
+    effect.reach = reach;
+    const { nodes, links, share } = reach;
     const travelled = clampUnit((age - RIPPLE_WAIT_MS) / RIPPLE_MS);
     const travelling = !still && travelled > 0 && travelled < 1;
     const landing = still ? 0 : RIPPLE_WAIT_MS + RIPPLE_MS * RIPPLE_LANDING;
     const glow = swell(age - landing, NEIGHBOUR_GLOW.attack, NEIGHBOUR_GLOW.life) * NEIGHBOUR_GLOW.peak * share;
-    for (let slot = from; slot < to; slot += 1) {
-      const next = neighbour[slot] ?? 0;
+    for (let slot = 0; slot < nodes.length; slot += 1) {
+      const next = nodes[slot] ?? 0;
+      const link = links[slot] ?? -1;
       light(next, glow, effect.colour);
-      if (!travelling || pulses.count >= PULSES_MAX) continue;
+      if (!travelling || link < 0 || pulses.count >= PULSES_MAX) continue;
       const pulse = nextPulse();
-      pulse.link = link[slot] ?? 0;
+      pulse.link = link;
       pulse.from = effect.node;
       pulse.to = next;
       pulse.progress = smooth(travelled);
@@ -342,15 +484,18 @@ export const createActivity = ({ graph, colourOf, clock, still: startStill = fal
       return;
     }
     const leg = still ? agent.legs.at(-1) ?? null : legAt(agent.legs, now);
+    const lost = now < lossEnd(agent) ? agent.loss : null;
     const shown = nextAgent();
     shown.name = agent.name;
     shown.colour = agent.colour;
-    shown.from = leg?.from ?? null;
-    shown.to = leg?.to ?? null;
-    shown.progress = still || leg === null || leg.end <= leg.start ? 1 : smoother((now - leg.start) / (leg.end - leg.start));
+    shown.from = lost === null ? leg?.from ?? null : lost.from;
+    shown.to = lost === null ? leg?.to ?? null : lost.to;
+    shown.progress = lost?.progress ?? (leg === null ? 1 : progressOf(leg, now));
+    shown.light = lightOfSpark(agent, now);
+    shown.berth = agent.berth + (agent.loss !== null && lost === null ? 1 : 0);
     shown.presence = presence;
     shown.heat = heatOf(agent, now);
-    if (shown.progress < 1 || shown.heat > 0 || (agent.legs.at(-1)?.end ?? 0) > now) output.resting = false;
+    if (shown.progress < 1 || shown.light < 1 || shown.heat > 0 || (agent.legs.at(-1)?.end ?? 0) > now) output.resting = false;
     if (presence !== (agent.present ? 1 : 0)) output.resting = false;
   };
 
@@ -378,6 +523,7 @@ export const createActivity = ({ graph, colourOf, clock, still: startStill = fal
     setStill: (next) => {
       still = next;
     },
+    rebase,
     frame,
   };
 };
