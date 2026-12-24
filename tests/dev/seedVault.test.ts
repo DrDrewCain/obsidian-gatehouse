@@ -56,10 +56,10 @@ describe('seedVault', () => {
 
   it('takes an empty folder, and takes it again once it is seeded', async () => {
     const folder = newFolder();
-    const small = { nodes: sample.nodes.filter(({ kind }) => kind === 'note').slice(0, 2), links: [] };
-    expect(await seedVault(folder, small)).toEqual({ refusal: null, written: 2, kept: 0 });
+    expect(noteIds.length).toBeGreaterThan(20);
+    expect(await seedVault(folder, sample)).toEqual({ refusal: null, written: noteIds.length, kept: 0 });
     write(folder, 'my own.md');
-    expect(await seedVault(folder, small)).toEqual({ refusal: null, written: 0, kept: 2 });
+    expect(await seedVault(folder, sample)).toEqual({ refusal: null, written: 0, kept: noteIds.length });
   });
 
   it.each([
@@ -85,11 +85,11 @@ describe('seedVault', () => {
     expect(readFileSync(join(folder, 'other.txt'), 'utf8')).toBe('mine');
   });
 
-  it('takes a folder with 20 notes and refuses one with 21, in any folder and any case', async () => {
-    const folder = seededFolder();
-    for (let index = 0; index < 19; index += 1) write(folder, `Deep/er/${index}.md`);
-    write(folder, 'LAST.MD');
-    expect(await seedVault(folder, sample)).toMatchObject({ refusal: null });
+  it('counts the notes of a folder without the marker, in any folder and any case', async () => {
+    const few = newFolder();
+    for (let index = 0; index < 19; index += 1) write(few, `Deep/er/${index}.md`);
+    write(few, 'LAST.MD');
+    expect(await seedVault(few, sample)).toEqual({ refusal: NOT_OURS });
     const full = newFolder();
     for (let index = 0; index < 20; index += 1) write(full, `Deep/er/${index}.md`);
     write(full, 'LAST.MD');

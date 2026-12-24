@@ -55,10 +55,9 @@ const refusalFor = async (folder) => {
   const appFolder = join(folder, APP_FOLDER);
   const isOfTheApp = ({ parentPath }) => parentPath === appFolder || parentPath.startsWith(`${appFolder}/`);
   if (entries.some((entry) => entry.isSymbolicLink() && !isOfTheApp(entry))) return HOLDS_LINK;
+  if (entries.length === 0 || entries.some((entry) => entry.isFile() && entry.name === MARKER && entry.parentPath === folder)) return null;
   const notes = entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md'));
-  if (notes.length > NOTES_ALLOWED) return TOO_MANY;
-  const isOurs = entries.some((entry) => entry.isFile() && entry.name === MARKER && entry.parentPath === folder);
-  return entries.length === 0 || isOurs ? null : NOT_OURS;
+  return notes.length > NOTES_ALLOWED ? TOO_MANY : NOT_OURS;
 };
 
 const targetOf = (path) => path.replace(/\.md$/u, '');
