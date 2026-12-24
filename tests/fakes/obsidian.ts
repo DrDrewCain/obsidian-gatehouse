@@ -1,3 +1,5 @@
+import { FakeDocument, FakeElement } from './dom';
+
 export type Call = { readonly method: string; readonly path: string | null; readonly detail: string | null };
 
 export type AppControls = {
@@ -20,6 +22,8 @@ export type AppControls = {
   readonly readyLayout: () => void;
   readonly statusBarItems: () => readonly StatusBarItem[];
   readonly commands: () => readonly CommandEntry[];
+  readonly viewTypes: () => readonly string[];
+  readonly sideViews: () => readonly ItemView[];
 };
 
 type CommandEntry = { readonly id: string; readonly name: string; readonly callback?: () => unknown };
@@ -44,6 +48,7 @@ type Store = {
   readonly layoutCallbacks: (() => unknown)[];
   readonly statusBarItems: StatusBarItem[];
   readonly commands: CommandEntry[];
+  readonly viewCreators: Map<string, (leaf: WorkspaceLeaf) => ItemView>;
 };
 
 const ROOT_PATH = '/';
@@ -377,7 +382,7 @@ const storeOfLeaf = (leaf: WorkspaceLeaf): Store => {
 };
 
 export class WorkspaceLeaf {
-  view: MarkdownView | EmptyView = new EmptyView();
+  view: MarkdownView | ItemView | EmptyView = new EmptyView();
 
   constructor(store: Store) {
     leafStores.set(this, store);
@@ -389,6 +394,37 @@ export class WorkspaceLeaf {
     const view = new MarkdownView(this);
     view.file = heldFile(store, file);
     this.view = view;
+  }
+
+  async setViewState(state: { readonly type: string }): Promise<void> {
+    const store = storeOfLeaf(this);
+    record(store, 'setViewState', null, state.type);
+    const create = store.viewCreators.get(state.type);
+    if (create === undefined) throw new Error('No view has this type.');
+    const view = create(this);
+    this.view = view;
+    await view.onOpen();
+  }
+}
+
+export class ItemView {
+  leaf: WorkspaceLeaf;
+  readonly contentEl: FakeElement = new FakeDocument().createElement('div');
+
+  constructor(leaf: WorkspaceLeaf) {
+    this.leaf = leaf;
+  }
+
+  getViewType(): string {
+    return '';
+  }
+
+  async onOpen(): Promise<void> {
+    return undefined;
+  }
+
+  async onClose(): Promise<void> {
+    return undefined;
   }
 }
 
@@ -420,6 +456,25 @@ export class Workspace {
     return this.#store.leaves.filter((leaf) => leaf.view.getViewType() === viewType);
   }
 
+  getRightLeaf(split: boolean): WorkspaceLeaf | null {
+    record(this.#store, 'getRightLeaf', null, String(split));
+    const leaf = new WorkspaceLeaf(this.#store);
+    this.#store.leaves.push(leaf);
+    return leaf;
+  }
+
+  async revealLeaf(leaf: WorkspaceLeaf): Promise<void> {
+    record(this.#store, 'revealLeaf', null, leaf.view.getViewType());
+  }
+
+  detachLeavesOfType(viewType: string): void {
+    record(this.#store, 'detachLeavesOfType', null, viewType);
+    for (const leaf of this.getLeavesOfType(viewType)) {
+      this.#store.leaves.splice(this.#store.leaves.indexOf(leaf), 1);
+      if (leaf.view instanceof ItemView) void leaf.view.onClose();
+    }
+  }
+
   async openLinkText(linktext: string, sourcePath: string): Promise<void> {
     record(this.#store, 'openLinkText', linktext, sourcePath);
     const found = this.#store.entries.get(linktext);
@@ -446,6 +501,7 @@ const createStore = (): Store => ({
   layoutCallbacks: [],
   statusBarItems: [],
   commands: [],
+  viewCreators: new Map(),
 });
 
 const addFolderPath = (store: Store, vault: Vault, path: string): void => {
@@ -517,6 +573,8 @@ const controlsFor = (store: Store, vault: Vault): AppControls => ({
   },
   statusBarItems: () => [...store.statusBarItems],
   commands: () => [...store.commands],
+  viewTypes: () => [...store.viewCreators.keys()],
+  sideViews: () => store.leaves.flatMap((leaf) => (leaf.view instanceof ItemView ? [leaf.view] : [])),
 });
 
 export class App {
@@ -624,6 +682,10 @@ export class Plugin {
   addCommand(command: CommandEntry): CommandEntry {
     storeOfApp(this.app).commands.push(command);
     return command;
+  }
+
+  registerView(type: string, create: (leaf: WorkspaceLeaf) => ItemView): void {
+    storeOfApp(this.app).viewCreators.set(type, create);
   }
 
   async loadData(): Promise<unknown> {

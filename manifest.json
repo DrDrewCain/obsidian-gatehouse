@@ -2,7 +2,7 @@
   "id": "gatehouse",
   "name": "Gatehouse",
   "version": "0.1.0",
-  "minAppVersion": "1.6.6",
+  "minAppVersion": "1.7.2",
   "description": "A guarded door for local AI agents: permission levels, path guards, undo and an activity log, over MCP.",
   "author": "DrDrewCain",
   "authorUrl": "https://github.com/DrDrewCain",

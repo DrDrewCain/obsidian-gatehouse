@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { App } from 'obsidian';
@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS } from '../../src/plugin/settings';
 import type { Level } from '../../src/shared/protocol';
 import { descriptorPathFor, launcherPathFor, runtimeDirIn, socketPathFor, vaultKeyFor } from '../../src/transport/runtimeDir';
 import { controlsOf, takeMenus, takeNotices } from '../fakes/obsidian';
+import type { FakeElement } from '../fakes/dom';
 import type { AppControls } from '../fakes/obsidian';
 
 const MANIFEST = { id: 'gatehouse', name: 'Gatehouse', version: '0.0.0', minAppVersion: '0.0.0', author: '', description: '' };
@@ -94,6 +95,7 @@ describe('the plugin as it loads', () => {
     expect(takeNotices()).toEqual([UNSUPPORTED_NOTICE]);
     expect(world.controls.commands()).toEqual([]);
     expect(world.controls.statusBarItems()).toEqual([]);
+    expect(world.controls.viewTypes()).toEqual([]);
     expect(existsSync(world.runtimeDir)).toBe(false);
   });
 
@@ -121,16 +123,19 @@ describe('the plugin as it loads', () => {
     expect(await client.call('vault.info', {})).toMatchObject({ ok: true, value: { vaultName: 'Stand-in vault', level: 'read', pluginVersion: '0.0.0', noteCount: 1 } });
     expect(await client.call('notes.read', { path: '.obsidian/app.json' })).toMatchObject({ ok: false, error: { error: { code: 'FORBIDDEN_PATH' } } });
     expect(shownText(world)).toBe('Gatehouse: Read · probe');
+    expect(takeNotices()).toEqual(['Gatehouse: probe connected (Read)']);
   });
 });
 
 describe('a change of the level', () => {
-  it('has the three commands', async () => {
+  it('has the five commands', async () => {
     const world = await loadAndReady('off');
     expect(world.controls.commands().map(({ id, name }) => [id, name])).toEqual([
       ['turn-off', 'Turn off'],
       ['allow-reading', 'Allow reading'],
       ['allow-edits', 'Allow edits'],
+      ['undo-last-agent-change', 'Undo last agent change'],
+      ['show-activity', 'Show activity'],
     ]);
   });
 
@@ -156,6 +161,8 @@ describe('a change of the level', () => {
       ['Off', true],
       ['Read', false],
       ['Edit', false],
+      ['Undo last agent change', false],
+      ['Show activity', false],
     ]);
     await items[1]?.choose();
     expect(shownText(world)).toBe('Gatehouse: Read');
@@ -172,6 +179,92 @@ describe('a change of the level', () => {
   });
 });
 
+const panelOf = (world: World): FakeElement => {
+  const [view, ...others] = world.controls.sideViews();
+  if (view === undefined || others.length > 0) throw new Error('not one panel');
+  return view.contentEl;
+};
+
+const drawn = (world: World, className: string): readonly string[] => {
+  const panel = panelOf(world);
+  panel.ownerDocument.defaultView.runFrames();
+  return panel.all(className).map((element) => element.textContent);
+};
+
+const append = (world: World): Promise<unknown> => clientOf(world).call('notes.append', { path: 'Notes/a.md', content: 'beta\n' });
+
+describe('the live panel', () => {
+  it('opens in the right sidebar once and is only revealed after that', async () => {
+    const world = await loadAndReady('off');
+    await runCommand(world, 'Show activity');
+    await runCommand(world, 'Show activity');
+    expect(drawn(world, 'gatehouse-empty')).toEqual(['No agent is connected.']);
+    const methods = world.controls.calls().map((call) => call.method);
+    expect(methods.filter((method) => ['getRightLeaf', 'setViewState', 'revealLeaf'].includes(method))).toEqual(['getRightLeaf', 'setViewState', 'revealLeaf', 'revealLeaf']);
+  });
+
+  it('shows a change as it happens and undoes it with its button', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    await runCommand(world, 'Show activity');
+    expect(await append(world)).toMatchObject({ ok: true });
+    expect(drawn(world, 'gatehouse-client')).toEqual(['probeadded to Notes/a.md']);
+    expect(drawn(world, 'gatehouse-text')).toEqual(['added to Notes/a.md']);
+    takeNotices();
+    panelOf(world).all('gatehouse-undo')[0]?.click();
+    await vi.waitFor(() => expect(takeNotices()).toEqual(['Gatehouse: undid the change to Notes/a.md']));
+    expect(world.controls.content('Notes/a.md')).toBe('alpha\n');
+    expect(drawn(world, 'gatehouse-text')).toEqual(['undid a change to Notes/a.md', 'added to Notes/a.md']);
+    expect(drawn(world, 'gatehouse-undo')).toEqual([]);
+  });
+
+  it('opens the note of a line, and says so when the note has gone', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    await runCommand(world, 'Show activity');
+    await clientOf(world).call('notes.create', { path: 'Notes/new.md', content: 'x' });
+    drawn(world, 'gatehouse-path');
+    const link = panelOf(world).all('gatehouse-path')[0];
+    link?.click();
+    await vi.waitFor(() => expect(world.controls.calls().filter((call) => call.method === 'openFile').map((call) => call.path)).toEqual(['Notes/new.md']));
+    await runCommand(world, 'Undo last agent change');
+    const before = world.controls.paths();
+    takeNotices();
+    link?.click();
+    await vi.waitFor(() => expect(takeNotices()).toEqual(['Gatehouse: The note could not be opened.']));
+    expect(world.controls.paths()).toEqual(before);
+  });
+});
+
+describe('an undo by command', () => {
+  it('undoes the last change of an agent and names the note', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    await append(world);
+    takeNotices();
+    await runCommand(world, 'Undo last agent change');
+    expect(takeNotices()).toEqual(['Gatehouse: undid the change to Notes/a.md']);
+    expect(world.controls.content('Notes/a.md')).toBe('alpha\n');
+  });
+
+  it('gives the reason when there is nothing to undo', async () => {
+    const world = await loadAndReady('off');
+    await runCommand(world, 'Undo last agent change');
+    expect(takeNotices()[0]).toMatch(/^Gatehouse: could not undo\. ./u);
+  });
+});
+
+describe('a bridge that cannot start', () => {
+  it('raises one notice with the reason', async () => {
+    const world = makeWorld('read');
+    writeFileSync(world.runtimeDir, '');
+    await world.plugin.onload();
+    world.controls.readyLayout();
+    await vi.waitFor(() => expect(shownText(world)).toBe('Gatehouse: problem'));
+    expect(takeNotices()).toEqual([`Gatehouse: ${world.runtimeDir} is not a directory.`]);
+  });
+});
+
 describe('the plugin as it unloads', () => {
   it('stops the bridge', async () => {
     const world = await loadAndReady('read');
@@ -179,6 +272,15 @@ describe('the plugin as it unloads', () => {
     world.plugin.onunload();
     await stopped(world);
     expect(readdirSync(world.runtimeDir)).toEqual(['launcher.js']);
+  });
+
+  it('takes the panel away', async () => {
+    const world = await loadAndReady('off');
+    await runCommand(world, 'Show activity');
+    world.plugin.onunload();
+    expect(world.controls.sideViews()).toEqual([]);
+    await runCommand(world, 'Show activity');
+    expect(world.controls.sideViews()).toEqual([]);
   });
 
   it('starts nothing when the layout is ready only after the unload', async () => {

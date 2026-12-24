@@ -1,0 +1,119 @@
+type Pending = { readonly id: number; readonly run: () => void; readonly ms: number };
+
+export class FakeWindow {
+  #issued = 0;
+  #frames: Pending[] = [];
+  #timers: Pending[] = [];
+
+  #next(run: () => void, ms: number): Pending {
+    this.#issued += 1;
+    return { id: this.#issued, run, ms };
+  }
+
+  requestAnimationFrame(run: () => void): number {
+    const frame = this.#next(run, 0);
+    this.#frames.push(frame);
+    return frame.id;
+  }
+
+  cancelAnimationFrame(id: number): void {
+    this.#frames = this.#frames.filter((frame) => frame.id !== id);
+  }
+
+  setTimeout(run: () => void, ms: number): number {
+    const timer = this.#next(run, ms);
+    this.#timers.push(timer);
+    return timer.id;
+  }
+
+  clearTimeout(id: number): void {
+    this.#timers = this.#timers.filter((timer) => timer.id !== id);
+  }
+
+  frames(): number {
+    return this.#frames.length;
+  }
+
+  timers(): readonly number[] {
+    return this.#timers.map((timer) => timer.ms);
+  }
+
+  runFrames(): void {
+    for (const frame of this.#frames.splice(0)) frame.run();
+  }
+
+  runTimers(): void {
+    for (const timer of this.#timers.splice(0)) timer.run();
+  }
+}
+
+export class FakeDocument {
+  readonly defaultView = new FakeWindow();
+
+  createElement(tagName: string): FakeElement {
+    return new FakeElement(this, tagName);
+  }
+}
+
+export class FakeElement extends EventTarget {
+  readonly ownerDocument: FakeDocument;
+  readonly tagName: string;
+  readonly attributes = new Map<string, string>();
+  className = '';
+  disabled = false;
+  type = '';
+  children: FakeElement[] = [];
+  parent: FakeElement | null = null;
+  #text = '';
+
+  constructor(ownerDocument: FakeDocument, tagName: string) {
+    super();
+    this.ownerDocument = ownerDocument;
+    this.tagName = tagName;
+  }
+
+  get textContent(): string {
+    return this.children.length === 0 ? this.#text : this.children.map((child) => child.textContent).join('');
+  }
+
+  set textContent(text: string) {
+    this.replaceChildren();
+    this.#text = text;
+  }
+
+  #adopt(child: FakeElement): FakeElement {
+    child.remove();
+    child.parent = this;
+    return child;
+  }
+
+  append(...added: FakeElement[]): void {
+    this.children.push(...added.map((child) => this.#adopt(child)));
+  }
+
+  prepend(...added: FakeElement[]): void {
+    this.children.unshift(...added.map((child) => this.#adopt(child)));
+  }
+
+  replaceChildren(...added: FakeElement[]): void {
+    for (const child of [...this.children]) child.remove();
+    this.append(...added);
+  }
+
+  remove(): void {
+    if (this.parent !== null) this.parent.children = this.parent.children.filter((child) => child !== this);
+    this.parent = null;
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+
+  all(className: string): readonly FakeElement[] {
+    return this.children.flatMap((child) => [...(child.className.split(' ').includes(className) ? [child] : []), ...child.all(className)]);
+  }
+
+  click(): void {
+    if (!this.disabled) this.dispatchEvent(new Event('click'));
+  }
+}

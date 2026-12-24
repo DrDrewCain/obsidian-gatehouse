@@ -1,26 +1,36 @@
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { FileSystemAdapter, Menu, Notice, Plugin } from 'obsidian';
+import type { WorkspaceLeaf } from 'obsidian';
 import { createDispatcher } from '../core/dispatcher';
 import type { Dispatcher } from '../core/dispatcher';
 import type { LiveEvent } from '../core/events';
-import type { Clock } from '../core/ports';
-import { LEVELS } from '../shared/protocol';
-import type { Level } from '../shared/protocol';
+import type { Clock, VaultPort } from '../core/ports';
+import { LEVELS, LIMITS } from '../shared/protocol';
+import type { BridgeError, Level, UndoResult } from '../shared/protocol';
+import type { Result } from '../shared/result';
 import { createBridge } from './bridge';
-import type { Bridge } from './bridge';
+import type { Bridge, BridgeState } from './bridge';
+import { fanOut } from './fanOut';
+import { createLiveStore } from './liveStore';
+import type { LiveStore } from './liveStore';
+import { GatehouseLiveView, LIVE_VIEW_TYPE } from './liveView';
 import { createNodeRealPath } from './nodeRealPath';
 import { createObsidianVault } from './obsidianVault';
 import { createQueue } from './queue';
 import { DEFAULT_SETTINGS, parseSettings } from './settings';
 import type { GatehouseSettings } from './settings';
-import { LEVEL_WORDS, statusText } from './statusBar';
+import { LEVEL_WORDS, noticesFor, statusText, undoNotice } from './statusBar';
 
-type Gate = { readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly showStatus: () => void };
+type Gate = { readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly showStatus: () => void };
+type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
 const UNSUPPORTED_NOTICE = 'Gatehouse: This platform is not supported.';
 const UNSAVED_NOTICE = 'Gatehouse: The settings could not be saved.';
+const UNOPENED_NOTICE = 'Gatehouse: The note could not be opened.';
+const UNDO_NAME = 'Undo last agent change';
+const SHOW_NAME = 'Show activity';
 const CLICKABLE_CLASS = 'mod-clickable';
 const CHANGE_ID_BYTES = 6;
 const CLOCK: Clock = { now: () => Date.now() };
@@ -30,7 +40,13 @@ const LEVEL_COMMANDS: readonly LevelCommand[] = [
   { id: 'allow-edits', name: 'Allow edits', level: 'edit' },
 ];
 
-const showLiveEvent = (_event: LiveEvent): void => undefined;
+const undoLatest: Undo = (dispatcher) => dispatcher.undoLatest();
+
+const undoableIds = (dispatcher: Dispatcher): readonly string[] =>
+  dispatcher
+    .changes(LIMITS.journalMaxEntries)
+    .filter((change) => change.undoable)
+    .map((change) => change.id);
 
 const raiseNotice = (text: string): Notice => new Notice(text);
 
@@ -54,6 +70,9 @@ export default class GatehousePlugin extends Plugin {
     this.#gate = gate;
     gate.showStatus();
     for (const { id, name, level } of LEVEL_COMMANDS) this.addCommand({ id, name, callback: () => this.#setLevel(gate, level) });
+    this.addCommand({ id: 'undo-last-agent-change', name: UNDO_NAME, callback: () => this.#undo(gate, undoLatest) });
+    this.addCommand({ id: 'show-activity', name: SHOW_NAME, callback: () => this.#showActivity() });
+    this.registerView(LIVE_VIEW_TYPE, (leaf) => this.#createLiveView(gate, leaf));
     this.app.workspace.onLayoutReady(() => this.#apply(gate));
   }
 
@@ -61,14 +80,17 @@ export default class GatehousePlugin extends Plugin {
     this.#unloaded = true;
     void this.#gate?.bridge.stop();
     this.#gate?.dispatcher.clear();
+    this.app.workspace.detachLeavesOfType(LIVE_VIEW_TYPE);
   }
 
   #createGate(adapter: FileSystemAdapter): Gate {
     const vaultBasePath = adapter.getBasePath();
     const fs = createNodeRealPath(vaultBasePath, (path) => adapter.getFullPath(path));
     const level = (): Level => this.#settings.level;
+    const vault = createObsidianVault(this.app, fs);
+    const store = createLiveStore(CLOCK);
     const dispatcher = createDispatcher({
-      vault: createObsidianVault(this.app, fs),
+      vault,
       fs,
       clock: CLOCK,
       policy: () => ({
@@ -80,11 +102,19 @@ export default class GatehousePlugin extends Plugin {
       level,
       pluginVersion: GATEHOUSE_VERSION,
       newId: () => randomBytes(CHANGE_ID_BYTES).toString('hex'),
-      onEvent: showLiveEvent,
+      onEvent: fanOut<LiveEvent>([store.push]),
     });
     const item = this.addStatusBarItem();
     const showStatus = (): void => {
       item.textContent = statusText(level(), bridge.state());
+    };
+    let before: BridgeState = { running: false, problem: null, clients: [] };
+    const onState = (after: BridgeState): void => {
+      const notices = noticesFor(level(), before, after);
+      before = after;
+      showStatus();
+      store.setClients(after.clients);
+      for (const notice of notices) raiseNotice(notice);
     };
     const bridge = createBridge({
       homeDir: homedir(),
@@ -96,9 +126,9 @@ export default class GatehousePlugin extends Plugin {
       level,
       dispatcher,
       clock: CLOCK,
-      onState: showStatus,
+      onState,
     });
-    const gate: Gate = { bridge, dispatcher, showStatus };
+    const gate: Gate = { bridge, dispatcher, vault, store, showStatus };
     item.classList.add(CLICKABLE_CLASS);
     item.addEventListener('click', (event) => this.#showMenu(gate, event));
     return gate;
@@ -114,7 +144,39 @@ export default class GatehousePlugin extends Plugin {
           .onClick(() => this.#setLevel(gate, level)),
       );
     }
+    menu.addItem((item) => item.setTitle(UNDO_NAME).onClick(() => this.#undo(gate, undoLatest)));
+    menu.addItem((item) => item.setTitle(SHOW_NAME).onClick(() => this.#showActivity()));
     menu.showAtMouseEvent(event);
+  }
+
+  #createLiveView({ dispatcher, vault, store }: Gate, leaf: WorkspaceLeaf): GatehouseLiveView {
+    return new GatehouseLiveView(leaf, {
+      store,
+      undoableIds: () => undoableIds(dispatcher),
+      undo: (changeId) => this.#undo({ dispatcher }, (from) => from.undo(changeId)),
+      open: async (path) => {
+        try {
+          await vault.open(path, null);
+        } catch {
+          raiseNotice(UNOPENED_NOTICE);
+        }
+      },
+    });
+  }
+
+  async #showActivity(): Promise<void> {
+    if (this.#unloaded) return;
+    const { workspace } = this.app;
+    const shown = workspace.getLeavesOfType(LIVE_VIEW_TYPE)[0];
+    const leaf = shown ?? workspace.getRightLeaf(false);
+    if (leaf === null) return;
+    if (shown === undefined) await leaf.setViewState({ type: LIVE_VIEW_TYPE, active: true });
+    await workspace.revealLeaf(leaf);
+  }
+
+  async #undo({ dispatcher }: Pick<Gate, 'dispatcher'>, undo: Undo): Promise<void> {
+    if (this.#unloaded) return;
+    raiseNotice(undoNotice(await undo(dispatcher)));
   }
 
   async #apply(gate: Gate): Promise<void> {
