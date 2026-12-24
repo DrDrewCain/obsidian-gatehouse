@@ -77,6 +77,25 @@ describe('the live view', () => {
     );
   });
 
+  it('draws those who left under those who are here, each with its dot and the time', async () => {
+    const world = await openView();
+    world.time.now = new Date(2026, 0, 2, 9, 5).getTime();
+    world.store.setClients(['claude-code', 'other']);
+    world.store.setClients(['other']);
+    world.win.runFrames();
+    expect(textsOf(world, 'gatehouse-empty')).toEqual([]);
+    expect(textsOf(world, 'gatehouse-client')).toEqual(['other']);
+    expect(textsOf(world, 'gatehouse-gone')).toEqual(['claude-codeleft at 09:05']);
+    expect(only(world, 'gatehouse-gone').all('gatehouse-dot')).toHaveLength(1);
+    world.store.setClients([]);
+    world.win.runFrames();
+    expect(only(world, 'gatehouse-clients').children.map(({ textContent }) => textContent)).toEqual([
+      'No agent is connected right now.',
+      'otherleft at 09:05',
+      'claude-codeleft at 09:05',
+    ]);
+  });
+
   it('draws the feed newest first, with the person as You and without a dot', async () => {
     const world = await openView();
     world.store.push(resultEvent());

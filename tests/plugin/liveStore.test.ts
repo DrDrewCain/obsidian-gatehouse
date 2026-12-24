@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { colourFor, createLiveStore } from '../../src/plugin/liveStore';
+import { colourFor, createLiveStore, whoIsHere } from '../../src/plugin/liveStore';
 import type { LiveStore } from '../../src/plugin/liveStore';
 import { LIMITS } from '../../src/shared/protocol';
 import { EVENT_TIME, requestEvent, resultEvent } from './liveEvents';
@@ -22,6 +22,68 @@ describe('colourFor', () => {
     expect(names.map(colourFor)).toEqual(colours);
     expect(colours.every((colour) => Number.isInteger(colour) && colour >= 0 && colour <= 7)).toBe(true);
     expect(new Set(colours).size).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('who is here', () => {
+  const at = (hours: number, minutes: number): number => new Date(2026, 0, 2, hours, minutes).getTime();
+
+  const visits = (steps: readonly (readonly [number, readonly string[]])[]): LiveStore => {
+    const { store, time } = makeWorld([]);
+    for (const [now, names] of steps) {
+      time.now = now;
+      store.setClients(names);
+    }
+    return store;
+  };
+
+  const shownBy = (store: LiveStore): { readonly here: readonly string[]; readonly nobody: string | null; readonly left: readonly string[] } => {
+    const snapshot = store.snapshot();
+    const { nobody, left } = whoIsHere(snapshot);
+    return { here: snapshot.clients.map(({ name }) => name), nobody, left: left.map(({ name, text }) => `${name} ${text}`) };
+  };
+
+  it('says that no agent is connected when none ever was', () => {
+    expect(shownBy(visits([]))).toEqual({ here: [], nobody: 'No agent is connected.', left: [] });
+  });
+
+  it('shows one that is connected', () => {
+    expect(shownBy(visits([[at(9, 5), ['a']]]))).toEqual({ here: ['a'], nobody: null, left: [] });
+  });
+
+  it('shows one that is connected and one that left', () => {
+    expect(shownBy(visits([[at(9, 0), ['a', 'b']], [at(9, 5), ['a']]]))).toEqual({ here: ['a'], nobody: null, left: ['b left at 09:05'] });
+  });
+
+  it('shows two that left, the later one first, when none is connected', () => {
+    expect(shownBy(visits([[at(9, 0), ['a', 'b']], [at(9, 5), ['b']], [at(17, 30), []]]))).toEqual({
+      here: [],
+      nobody: 'No agent is connected right now.',
+      left: ['b left at 17:30', 'a left at 09:05'],
+    });
+  });
+
+  it('drops the one that left first when a sixth leaves', () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const store = visits([[at(8, 0), names], ...names.map((_name, index) => [at(9, index), names.slice(index + 1)] as const)]);
+    expect(shownBy(store).left).toEqual(['f left at 09:05', 'e left at 09:04', 'd left at 09:03', 'c left at 09:02', 'b left at 09:01']);
+  });
+
+  it('keeps five when six leave at once', () => {
+    expect(shownBy(visits([[at(8, 0), ['a', 'b', 'c', 'd', 'e', 'f']], [at(9, 0), []]])).left).toHaveLength(5);
+  });
+
+  it('moves one that returns back up', () => {
+    expect(shownBy(visits([[at(9, 0), ['a', 'b']], [at(9, 5), []], [at(9, 6), ['a']]]))).toEqual({ here: ['a'], nobody: null, left: ['b left at 09:05'] });
+  });
+
+  it('lists a name that left twice once, with its latest time', () => {
+    const store = visits([[at(9, 0), ['a', 'b']], [at(9, 5), ['b']], [at(9, 6), []], [at(9, 7), ['a']], [at(23, 59), []]]);
+    expect(shownBy(store).left).toEqual(['a left at 23:59', 'b left at 09:06']);
+  });
+
+  it('gives one that left the colour it had', () => {
+    expect(visits([[at(9, 0), ['a']], [at(9, 5), []]]).snapshot().left).toEqual([{ name: 'a', colour: colourFor('a'), at: at(9, 5) }]);
   });
 });
 

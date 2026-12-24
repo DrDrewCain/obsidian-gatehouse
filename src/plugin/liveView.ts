@@ -2,7 +2,8 @@ import { ItemView } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { READ_EXTENSIONS } from '../core/pathPolicy';
 import { visible } from './describe';
-import type { FeedLine, LiveClient, LiveStore } from './liveStore';
+import { whoIsHere } from './liveStore';
+import type { FeedLine, LiveClient, LiveSnapshot, LiveStore, Presence } from './liveStore';
 
 export const LIVE_VIEW_TYPE = 'gatehouse-live';
 
@@ -20,7 +21,6 @@ const DISPLAY_TEXT = 'Gatehouse';
 const ICON = 'door-open';
 const REDRAW_MS = 1000;
 const OWN_NAME = 'You';
-const NO_CLIENTS = 'No agent is connected.';
 
 const nothing = (): void => undefined;
 
@@ -48,6 +48,12 @@ const clientItem = (doc: Document, client: LiveClient): HTMLElement => {
   const item = element(doc, 'li', 'gatehouse-client');
   item.append(dot(doc, client.colour), element(doc, 'span', 'gatehouse-name', client.name));
   if (client.doing !== null) item.append(element(doc, 'span', 'gatehouse-doing', client.doing));
+  return item;
+};
+
+const goneItem = (doc: Document, { name, colour, text }: Presence['left'][number]): HTMLElement => {
+  const item = element(doc, 'li', 'gatehouse-gone');
+  item.append(dot(doc, colour), element(doc, 'span', 'gatehouse-name', name), element(doc, 'span', 'gatehouse-when', text));
   return item;
 };
 
@@ -146,7 +152,7 @@ export class GatehouseLiveView extends ItemView {
 
   #draw({ clients, feed }: Regions): void {
     const snapshot = this.#deps.store.snapshot();
-    this.#drawClients(clients, snapshot.clients);
+    this.#drawClients(clients, snapshot);
     this.#drawFeed(feed, snapshot.feed);
     this.#cancelTimer();
     this.#cancelTimer = snapshot.clients.some((client) => client.doing !== null) ? this.#drawAgainLater() : nothing;
@@ -158,10 +164,14 @@ export class GatehouseLiveView extends ItemView {
     return () => win.clearTimeout(timer);
   }
 
-  #drawClients(list: HTMLElement, clients: readonly LiveClient[]): void {
+  #drawClients(list: HTMLElement, snapshot: LiveSnapshot): void {
     const doc = list.ownerDocument;
-    const items = clients.length === 0 ? [element(doc, 'li', 'gatehouse-empty', NO_CLIENTS)] : clients.map((client) => clientItem(doc, client));
-    list.replaceChildren(...items);
+    const { nobody, left } = whoIsHere(snapshot);
+    list.replaceChildren(
+      ...(nobody === null ? [] : [element(doc, 'li', 'gatehouse-empty', nobody)]),
+      ...snapshot.clients.map((client) => clientItem(doc, client)),
+      ...left.map((gone) => goneItem(doc, gone)),
+    );
   }
 
   #drawFeed(list: HTMLElement, feed: readonly FeedLine[]): void {

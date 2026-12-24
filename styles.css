@@ -20,6 +20,7 @@
 }
 
 .gatehouse-client,
+.gatehouse-gone,
 .gatehouse-line {
   display: flex;
   align-items: baseline;
@@ -28,8 +29,13 @@
   padding: var(--size-4-1) 0;
 }
 
-.gatehouse-client {
+.gatehouse-client,
+.gatehouse-gone {
   flex-wrap: wrap;
+}
+
+.gatehouse-gone {
+  opacity: 0.6;
 }
 
 .gatehouse-line {
