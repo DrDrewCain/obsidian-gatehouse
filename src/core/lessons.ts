@@ -32,6 +32,7 @@ export type LessonNote = { readonly path: string; readonly mtime: number; readon
 export type LessonMark = { readonly client: string; readonly verdict: Verdict; readonly note: string | null; readonly time: string };
 export type ScoredLesson = RecalledLesson;
 export type ReviewCandidate = ReviewedLesson & { readonly words: ReadonlySet<string> };
+export type ReviewEntry = { readonly candidate: ReviewCandidate | null; readonly names: readonly string[] };
 export type Grouping = { readonly groups: readonly LessonGroup[]; readonly truncated: boolean };
 
 type Property = { readonly key: string; readonly value: string | null; readonly line: Line };
@@ -431,4 +432,19 @@ export const groupLessons = (candidates: readonly ReviewCandidate[], hasTime: ()
     if (group.length >= LIMITS.lessonGroupMin) groups.push({ lessons: group.map(shown) });
   }
   return { groups: ordered(groups), truncated: false };
+};
+
+export const reviewEntry = ({ path, lesson }: LessonNote, level: number): ReviewEntry => {
+  const { title, statement } = lesson;
+  const isCandidate = lesson.level === level && !lesson.retired;
+  return {
+    candidate: isCandidate ? { path, title, statement, words: wordsOf(title, statement) } : null,
+    names: lesson.level === level + 1 ? lesson.sources : [],
+  };
+};
+
+export const reviewGroups = (entries: readonly ReviewEntry[], hasTime: () => boolean): Grouping => {
+  const named = new Set(entries.flatMap((entry) => entry.names));
+  const candidates = entries.flatMap(({ candidate }) => (candidate === null || named.has(candidate.path) ? [] : [candidate]));
+  return groupLessons(candidates, hasTime);
 };

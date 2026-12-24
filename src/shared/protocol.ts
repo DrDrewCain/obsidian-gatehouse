@@ -71,7 +71,7 @@ export const ERROR_CODES = ['BAD_REQUEST', 'UNAUTHORIZED', 'LEVEL_TOO_LOW', 'FOR
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export type BridgeError = { readonly code: ErrorCode; readonly message: string };
 
-export const METHODS = ['hello', 'vault.info', 'notes.list', 'notes.search', 'notes.read', 'notes.open', 'notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'changes.list', 'changes.undo'] as const;
+export const METHODS = ['hello', 'vault.info', 'notes.list', 'notes.search', 'notes.read', 'notes.open', 'notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'changes.list', 'changes.undo', 'lessons.recall', 'lessons.remember', 'lessons.mark', 'lessons.review'] as const;
 export type Method = (typeof METHODS)[number];
 
 export type RequestFrame = { readonly id: number; readonly method: string; readonly params: unknown };

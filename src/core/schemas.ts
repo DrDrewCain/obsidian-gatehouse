@@ -1,4 +1,4 @@
-import { LIMITS, METHODS, PROTOCOL_VERSION } from '../shared/protocol';
+import { LIMITS, METHODS, PROTOCOL_VERSION, VERDICTS } from '../shared/protocol';
 import type {
   AppendParams,
   BridgeError,
@@ -7,12 +7,16 @@ import type {
   HelloParams,
   InsertParams,
   ListParams,
+  MarkParams,
   Method,
   OpenParams,
   PropertyValue,
   ReadParams,
+  RecallParams,
+  RememberParams,
   ReplaceParams,
   RequestFrame,
+  ReviewParams,
   SearchParams,
   SetPropertyParams,
   UndoParams,
@@ -36,7 +40,11 @@ export type ParsedRequest =
   | { readonly method: 'notes.replace'; readonly params: ReplaceParams }
   | { readonly method: 'notes.setProperty'; readonly params: SetPropertyParams }
   | { readonly method: 'changes.list'; readonly params: ChangesListParams }
-  | { readonly method: 'changes.undo'; readonly params: UndoParams };
+  | { readonly method: 'changes.undo'; readonly params: UndoParams }
+  | { readonly method: 'lessons.recall'; readonly params: RecallParams }
+  | { readonly method: 'lessons.remember'; readonly params: RememberParams }
+  | { readonly method: 'lessons.mark'; readonly params: MarkParams }
+  | { readonly method: 'lessons.review'; readonly params: ReviewParams };
 
 type Fields = Record<string, unknown>;
 
@@ -75,6 +83,8 @@ const headingText = text(1, LIMITS.maxHeadingLength);
 const sha256 = hex(SHA256_HEX_LENGTH);
 const changeId = hex(CHANGE_ID_HEX_LENGTH);
 const position = oneOf(['start', 'end']);
+const verdict = oneOf(VERDICTS);
+const sourcePaths = listOf(pathText, LIMITS.lessonSourcesMax, LIMITS.lessonSourcesMin);
 const protocolVersion: Validator<number> = (value, at) =>
   value === PROTOCOL_VERSION ? ok(PROTOCOL_VERSION) : err({ at, problem: `must be ${PROTOCOL_VERSION}` });
 
@@ -326,6 +336,63 @@ const parseUndo = (params: unknown): Result<ParsedRequest, BridgeError> => {
   return ok({ method: 'changes.undo', params: { id: id.value } });
 };
 
+const parseRecall = (params: unknown): Result<ParsedRequest, BridgeError> => {
+  const fields = fieldsOf(params, PARAMS_AT, ['query'], ['limit']);
+  if (!fields.ok) return fields;
+  const searched = requiredField(fields.value, PARAMS_AT, 'query', query);
+  if (!searched.ok) return searched;
+  const limit = optionalField(fields.value, 'limit', integer(1, LIMITS.lessonRecallMax));
+  if (!limit.ok) return limit;
+  return ok({ method: 'lessons.recall', params: { query: searched.value, ...(limit.value === undefined ? {} : { limit: limit.value }) } });
+};
+
+const parseRemember = (params: unknown): Result<ParsedRequest, BridgeError> => {
+  const fields = fieldsOf(params, PARAMS_AT, ['title', 'statement'], ['evidence', 'sources']);
+  if (!fields.ok) return fields;
+  const title = requiredField(fields.value, PARAMS_AT, 'title', text(1, LIMITS.lessonTitleMax));
+  if (!title.ok) return title;
+  const statement = requiredField(fields.value, PARAMS_AT, 'statement', text(1, LIMITS.lessonStatementMax));
+  if (!statement.ok) return statement;
+  const evidence = optionalField(fields.value, 'evidence', text(1, LIMITS.lessonEvidenceMax));
+  if (!evidence.ok) return evidence;
+  const sources = optionalField(fields.value, 'sources', sourcePaths);
+  if (!sources.ok) return sources;
+  return ok({
+    method: 'lessons.remember',
+    params: {
+      title: title.value,
+      statement: statement.value,
+      ...(evidence.value === undefined ? {} : { evidence: evidence.value }),
+      ...(sources.value === undefined ? {} : { sources: sources.value }),
+    },
+  });
+};
+
+const parseMark = (params: unknown): Result<ParsedRequest, BridgeError> => {
+  const fields = fieldsOf(params, PARAMS_AT, ['path', 'verdict'], ['note']);
+  if (!fields.ok) return fields;
+  const path = requiredField(fields.value, PARAMS_AT, 'path', pathText);
+  if (!path.ok) return path;
+  const judged = requiredField(fields.value, PARAMS_AT, 'verdict', verdict);
+  if (!judged.ok) return judged;
+  const note = optionalField(fields.value, 'note', text(1, LIMITS.lessonNoteMax));
+  if (!note.ok) return note;
+  return ok({ method: 'lessons.mark', params: { path: path.value, verdict: judged.value, ...(note.value === undefined ? {} : { note: note.value }) } });
+};
+
+const parseReview = (params: unknown): Result<ParsedRequest, BridgeError> => {
+  const fields = fieldsOf(params, PARAMS_AT, [], ['level', 'limit']);
+  if (!fields.ok) return fields;
+  const level = optionalField(fields.value, 'level', integer(0, LIMITS.lessonReviewLevelMax));
+  if (!level.ok) return level;
+  const limit = optionalField(fields.value, 'limit', integer(1, LIMITS.lessonReviewMax));
+  if (!limit.ok) return limit;
+  return ok({
+    method: 'lessons.review',
+    params: { ...(level.value === undefined ? {} : { level: level.value }), ...(limit.value === undefined ? {} : { limit: limit.value }) },
+  });
+};
+
 export const parseParams = (method: Exclude<Method, 'hello'>, params: unknown): Result<ParsedRequest, BridgeError> => {
   switch (method) {
     case 'vault.info':
@@ -352,6 +419,14 @@ export const parseParams = (method: Exclude<Method, 'hello'>, params: unknown): 
       return parseChangesList(params);
     case 'changes.undo':
       return parseUndo(params);
+    case 'lessons.recall':
+      return parseRecall(params);
+    case 'lessons.remember':
+      return parseRemember(params);
+    case 'lessons.mark':
+      return parseMark(params);
+    case 'lessons.review':
+      return parseReview(params);
     default:
       return err(UNKNOWN_METHOD);
   }

@@ -40,7 +40,7 @@ const HIGH_SURROGATE_FIRST = 0xd800;
 const HIGH_SURROGATE_LAST = 0xdbff;
 const TOO_LARGE_MESSAGE = 'The request is too large to send.';
 const NOT_AN_OBJECT_MESSAGE = 'request.params: must be an object';
-const CHANGING_METHODS: readonly CallMethod[] = ['notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'changes.undo'];
+const CHANGING_METHODS: readonly CallMethod[] = ['notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'changes.undo', 'lessons.remember', 'lessons.mark'];
 const KNOWN_CODES: readonly string[] = ERROR_CODES;
 
 const UNAVAILABLE: Unavailable = { kind: 'unavailable', message: BRIDGE_UNAVAILABLE_TEXT };

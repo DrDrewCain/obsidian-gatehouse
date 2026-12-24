@@ -21,6 +21,10 @@ const ROWS: readonly Row[] = [
   { method: 'notes.setProperty', path: PATH, request: 'setting a property on Notes/a.md', result: 'set a property on Notes/a.md' },
   { method: 'changes.list', path: null, request: 'listing changes', result: 'listed changes' },
   { method: 'changes.undo', path: PATH, request: 'undoing a change', result: 'undid a change to Notes/a.md' },
+  { method: 'lessons.recall', path: null, request: 'recalling lessons', result: 'recalled lessons' },
+  { method: 'lessons.remember', path: 'Lessons/a.md', request: 'writing a lesson Lessons/a.md', result: 'wrote a lesson Lessons/a.md' },
+  { method: 'lessons.mark', path: 'Lessons/a.md', request: 'marking a lesson Lessons/a.md', result: 'marked a lesson Lessons/a.md' },
+  { method: 'lessons.review', path: null, request: 'reviewing lessons', result: 'reviewed lessons' },
 ];
 
 describe('the words for an event', () => {

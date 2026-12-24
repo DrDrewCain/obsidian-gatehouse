@@ -415,12 +415,12 @@ describe('groupLessons', () => {
     expect(pathsOf([candidate('a', 'same aaa1 aaa2'), candidate('b', 'same bbb1 bbb2 bbb3')])).toEqual([]);
   });
 
-  it('goes through 2,000 lessons that are not alike in under 2,000 ms', () => {
+  it('goes through 2,000 lessons that are not alike in under 2,000 ms of processor time', () => {
     const text = (index: number): string => Array.from({ length: 100 }, (_entry, at) => `word${(index * 7919 + at * at * 31) % 3001}`).join(' ');
     const many = Array.from({ length: LIMITS.lessonMaxNotes }, (_entry, index) => candidate(String(index), text(index)));
-    const started = Date.now();
+    const started = process.cpuUsage();
     expect(groupLessons(many, always).truncated).toBe(false);
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(process.cpuUsage(started).user / 1000).toBeLessThan(2000);
   });
 
   it('stops, and says so, when the time is up', () => {

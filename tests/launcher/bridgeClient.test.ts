@@ -601,8 +601,8 @@ describe('createBridgeClient speaking to a running bridge', () => {
   });
 
   it('names the text for a change that may have been made for each method that changes notes, and the plain text for each other', async () => {
-    const changing: readonly CallMethod[] = ['notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'changes.undo'];
-    const reading: readonly CallMethod[] = ['vault.info', 'notes.list', 'notes.search', 'notes.read', 'notes.open', 'changes.list'];
+    const changing: readonly CallMethod[] = ['notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'changes.undo', 'lessons.remember', 'lessons.mark'];
+    const reading: readonly CallMethod[] = ['vault.info', 'notes.list', 'notes.search', 'notes.read', 'notes.open', 'changes.list', 'lessons.recall', 'lessons.review'];
     for (const method of [...changing, ...reading]) {
       const { world, stub } = await stubWorld((reaction) => {
         if (reaction.frame.method === 'hello') answerAll(reaction);

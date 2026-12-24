@@ -20,6 +20,10 @@ const REQUEST_WORDS: Readonly<Record<RequestEvent['method'], RequestWords>> = {
   'notes.setProperty': (path) => `setting a property on ${path}`,
   'changes.list': () => 'listing changes',
   'changes.undo': () => 'undoing a change',
+  'lessons.recall': () => 'recalling lessons',
+  'lessons.remember': (path) => `writing a lesson ${path}`,
+  'lessons.mark': (path) => `marking a lesson ${path}`,
+  'lessons.review': () => 'reviewing lessons',
 };
 
 const RESULT_WORDS: Readonly<Record<ResultEvent['method'], ResultWords>> = {
@@ -35,6 +39,10 @@ const RESULT_WORDS: Readonly<Record<ResultEvent['method'], ResultWords>> = {
   'notes.setProperty': (path) => `set a property on ${path}`,
   'changes.list': () => 'listed changes',
   'changes.undo': (path) => `undid a change to ${path}`,
+  'lessons.recall': () => 'recalled lessons',
+  'lessons.remember': (path) => `wrote a lesson ${path}`,
+  'lessons.mark': (path) => `marked a lesson ${path}`,
+  'lessons.review': () => 'reviewed lessons',
   unknown: () => 'sent an unknown request',
 };
 

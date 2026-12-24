@@ -13,6 +13,10 @@ const REQUIRED_LEVELS: Readonly<Record<Exclude<Method, 'hello'>, 'read' | 'edit'
   'notes.replace': 'edit',
   'notes.setProperty': 'edit',
   'changes.undo': 'edit',
+  'lessons.recall': 'read',
+  'lessons.review': 'read',
+  'lessons.remember': 'edit',
+  'lessons.mark': 'edit',
 };
 
 const RANKS: Readonly<Record<Level, number>> = { off: 0, read: 1, edit: 2 };
