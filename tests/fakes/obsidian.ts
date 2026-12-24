@@ -12,6 +12,13 @@ export type AppControls = {
   readonly failProcess: (error: Error) => void;
   readonly answerTrash: (removed: boolean) => void;
   readonly useAdapterOtherThanDisk: () => void;
+  readonly removeNote: (path: string) => void;
+  readonly renameNote: (from: string, to: string) => void;
+  readonly writeNote: (path: string, content: string) => void;
+  readonly failRead: (path: string) => void;
+  readonly linkNotes: (from: string, to: string) => void;
+  readonly raiseResolved: () => void;
+  readonly listeners: () => number;
   readonly content: (path: string) => string | undefined;
   readonly paths: () => readonly string[];
   readonly calls: () => readonly Call[];
@@ -46,6 +53,8 @@ type Store = {
   dataHeld: Promise<void>;
   saveFails: boolean;
   readonly saved: unknown[];
+  readonly unreadable: Set<string>;
+  layoutReady: boolean;
   readonly layoutCallbacks: (() => unknown)[];
   readonly statusBarItems: StatusBarItem[];
   readonly commands: CommandEntry[];
@@ -87,6 +96,35 @@ const extensionOf = (name: string): string => {
   const dot = name.lastIndexOf('.');
   return dot <= 0 ? '' : name.slice(dot + 1);
 };
+
+type Heard = (...data: unknown[]) => unknown;
+type EventRef = { readonly name: string; readonly callback: Heard };
+
+export class Events {
+  readonly #refs = new Set<EventRef>();
+
+  on(name: string, callback: Heard): EventRef {
+    const ref = { name, callback };
+    this.#refs.add(ref);
+    return ref;
+  }
+
+  offref(ref: EventRef): void {
+    this.#refs.delete(ref);
+  }
+
+  trigger(name: string, ...data: unknown[]): void {
+    for (const ref of [...this.#refs]) if (ref.name === name) ref.callback(...data);
+  }
+
+  listeners(): number {
+    return this.#refs.size;
+  }
+}
+
+export class MetadataCache extends Events {
+  resolvedLinks: Record<string, Record<string, number>> = {};
+}
 
 export class TAbstractFile {
   vault: Vault;
@@ -138,12 +176,18 @@ const detach = (store: Store, entry: TAbstractFile): void => {
   store.entries.delete(entry.path);
   store.contents.delete(entry.path);
   if (entry.parent !== null) entry.parent.children = entry.parent.children.filter((child) => child !== entry);
+  entry.vault.trigger('delete', entry);
 };
 
 const writeContent = (store: Store, file: TFile, content: string): void => {
   store.clock += 1;
   store.contents.set(file.path, content);
   file.stat = { ctime: file.stat.ctime, mtime: store.clock, size: byteLength(content) };
+};
+
+const rewrite = (store: Store, file: TFile, content: string): void => {
+  writeContent(store, file, content);
+  file.vault.trigger('modify', file);
 };
 
 const heldFile = (store: Store, file: TFile): TFile => {
@@ -182,12 +226,13 @@ class OtherAdapter {
   }
 }
 
-export class Vault {
+export class Vault extends Events {
   adapter: FileSystemAdapter | OtherAdapter;
   configDir = '.obsidian';
   readonly #store: Store;
 
   constructor(store: Store) {
+    super();
     this.#store = store;
     this.adapter = new FileSystemAdapter(store);
   }
@@ -242,6 +287,7 @@ export class Vault {
     attach(this.#store, file);
     writeContent(this.#store, file, data);
     file.stat = { ...file.stat, ctime: file.stat.mtime };
+    this.trigger('create', file);
     return file;
   }
 
@@ -251,6 +297,7 @@ export class Vault {
     if (this.#store.entries.has(normalized)) throw new Error('Folder already exists.');
     const folder = new TFolder(this, normalized);
     attach(this.#store, folder);
+    this.trigger('create', folder);
     return folder;
   }
 
@@ -261,17 +308,18 @@ export class Vault {
 
   async cachedRead(file: TFile): Promise<string> {
     record(this.#store, 'cachedRead', file.path);
+    if (this.#store.unreadable.has(file.path)) throw new Error('The note cannot be read.');
     return contentOf(this.#store, file);
   }
 
   async modify(file: TFile, data: string): Promise<void> {
     record(this.#store, 'modify', file.path);
-    writeContent(this.#store, heldFile(this.#store, file), data);
+    rewrite(this.#store, heldFile(this.#store, file), data);
   }
 
   async append(file: TFile, data: string): Promise<void> {
     record(this.#store, 'append', file.path);
-    writeContent(this.#store, file, `${contentOf(this.#store, file)}${data}`);
+    rewrite(this.#store, file, `${contentOf(this.#store, file)}${data}`);
   }
 
   async process(file: TFile, fn: (data: string) => string): Promise<string> {
@@ -279,7 +327,7 @@ export class Vault {
     const next = fn(contentOf(this.#store, file));
     const failure = this.#store.processFailure;
     if (failure !== null) throw failure;
-    writeContent(this.#store, file, next);
+    rewrite(this.#store, file, next);
     return next;
   }
 
@@ -335,7 +383,7 @@ export class FileManager {
     record(this.#store, 'processFrontMatter', file.path);
     const { properties, body } = splitFrontMatter(contentOf(this.#store, file));
     fn(properties);
-    writeContent(this.#store, file, joinFrontMatter(properties, body));
+    rewrite(this.#store, file, joinFrontMatter(properties, body));
   }
 
   async trashFile(file: TAbstractFile): Promise<boolean> {
@@ -375,7 +423,7 @@ export class MarkdownView {
     const store = storeOfLeaf(this.leaf);
     record(store, 'save', file === null ? null : file.path);
     if (file === null || typed === null) return;
-    writeContent(store, heldFile(store, file), typed);
+    rewrite(store, heldFile(store, file), typed);
     this.typed = null;
   }
 }
@@ -452,7 +500,8 @@ export class Workspace {
   }
 
   onLayoutReady(callback: () => unknown): void {
-    this.#store.layoutCallbacks.push(callback);
+    if (this.#store.layoutReady) callback();
+    else this.#store.layoutCallbacks.push(callback);
   }
 
   iterateAllLeaves(callback: (leaf: WorkspaceLeaf) => unknown): void {
@@ -505,6 +554,8 @@ const createStore = (): Store => ({
   dataHeld: Promise.resolve(),
   saveFails: false,
   saved: [],
+  unreadable: new Set(),
+  layoutReady: false,
   layoutCallbacks: [],
   statusBarItems: [],
   commands: [],
@@ -524,11 +575,32 @@ const addNotePath = (store: Store, vault: Vault, path: string, content: string, 
   attach(store, file);
   store.contents.set(path, content);
   file.stat = { ctime: mtime, mtime, size: byteLength(content) };
+  vault.trigger('create', file);
+};
+
+const noteAt = (store: Store, path: string): TFile => {
+  const file = store.entries.get(path);
+  if (file instanceof TFile) return file;
+  throw new Error('The stand-in has no file at that path.');
+};
+
+const renamePath = (store: Store, vault: Vault, from: string, to: string): void => {
+  const file = noteAt(store, from);
+  const content = contentOf(store, file);
+  store.entries.delete(from);
+  store.contents.delete(from);
+  if (file.parent !== null) file.parent.children = file.parent.children.filter((child) => child !== file);
+  if (to.includes('/')) addFolderPath(store, vault, parentPathOf(to));
+  file.path = to;
+  file.name = nameOf(to);
+  file.extension = extensionOf(file.name);
+  attach(store, file);
+  store.contents.set(to, content);
+  vault.trigger('rename', file, from);
 };
 
 const showPath = (store: Store, path: string, typed: string | null): void => {
-  const file = store.entries.get(path);
-  if (!(file instanceof TFile)) throw new Error('The stand-in has no file at that path.');
+  const file = noteAt(store, path);
   const leaf = new WorkspaceLeaf(store);
   const view = new MarkdownView(leaf);
   view.file = file;
@@ -537,7 +609,7 @@ const showPath = (store: Store, path: string, typed: string | null): void => {
   store.leaves.push(leaf);
 };
 
-const controlsFor = (store: Store, vault: Vault): AppControls => ({
+const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppControls => ({
   addNote: (path, content, mtime = 1) => addNotePath(store, vault, path, content, mtime),
   addFolder: (path) => addFolderPath(store, vault, path),
   setBasePath: (basePath) => {
@@ -559,6 +631,17 @@ const controlsFor = (store: Store, vault: Vault): AppControls => ({
   useAdapterOtherThanDisk: () => {
     vault.adapter = new OtherAdapter();
   },
+  removeNote: (path) => detach(store, noteAt(store, path)),
+  renameNote: (from, to) => renamePath(store, vault, from, to),
+  writeNote: (path, content) => rewrite(store, noteAt(store, path), content),
+  failRead: (path) => {
+    store.unreadable.add(path);
+  },
+  linkNotes: (from, to) => {
+    metadata.resolvedLinks[from] = { ...metadata.resolvedLinks[from], [to]: 1 };
+  },
+  raiseResolved: () => metadata.trigger('resolved'),
+  listeners: () => vault.listeners() + metadata.listeners(),
   content: (path) => store.contents.get(path),
   paths: () => [...store.entries.keys()].filter((path) => path !== ROOT_PATH).sort(),
   calls: () => [...store.calls],
@@ -577,6 +660,7 @@ const controlsFor = (store: Store, vault: Vault): AppControls => ({
   },
   savedData: () => [...store.saved],
   readyLayout: () => {
+    store.layoutReady = true;
     for (const callback of store.layoutCallbacks.splice(0)) callback();
   },
   statusBarItems: () => [...store.statusBarItems],
@@ -590,6 +674,7 @@ export class App {
   vault: Vault;
   workspace: Workspace;
   fileManager: FileManager;
+  metadataCache = new MetadataCache();
 
   constructor() {
     const store = createStore();
@@ -597,7 +682,7 @@ export class App {
     store.entries.set(ROOT_PATH, new TFolder(this.vault, ROOT_PATH));
     this.workspace = new Workspace(store, this.vault);
     this.fileManager = new FileManager(store, this.vault);
-    registry.set(this, controlsFor(store, this.vault));
+    registry.set(this, controlsFor(store, this.vault, this.metadataCache));
     appStores.set(this, store);
   }
 }

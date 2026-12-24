@@ -88,11 +88,13 @@ export class FakeElement extends EventTarget {
   }
 
   append(...added: FakeElement[]): void {
-    this.children.push(...added.map((child) => this.#adopt(child)));
+    const adopted = added.map((child) => this.#adopt(child));
+    this.children.push(...adopted);
   }
 
   prepend(...added: FakeElement[]): void {
-    this.children.unshift(...added.map((child) => this.#adopt(child)));
+    const adopted = added.map((child) => this.#adopt(child));
+    this.children.unshift(...adopted);
   }
 
   replaceChildren(...added: FakeElement[]): void {
