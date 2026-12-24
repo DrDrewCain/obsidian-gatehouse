@@ -488,6 +488,65 @@ describe('createObsidianVault: the one tab Gatehouse opens notes in', () => {
     expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/a.md', active: false }]);
   });
 
+  it('open puts the person back in their tab before the note is opened in the new one', async () => {
+    const { controls, vault } = working();
+    const opening = vault.open('Notes/a.md', null);
+    expect(controls.whereabouts()).toStrictEqual({ active: 'Notes/mine.md', shown: 'Notes/mine.md' });
+    await opening;
+    expect(controls.whereabouts()).toStrictEqual({ active: 'Notes/mine.md', shown: 'Notes/mine.md' });
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/a.md', active: false }]);
+    expect(controls.calls().filter(({ method }) => ['getLeaf', 'setActiveLeaf', 'openFile'].includes(method))).toStrictEqual([
+      call('getLeaf', null, '"tab"'),
+      call('setActiveLeaf', 'Notes/mine.md', '{"focus":true}'),
+      call('openFile', 'Notes/a.md', '{"active":false}'),
+    ]);
+  });
+
+  it('open leaves the person in a side panel there, with their tab still shown', async () => {
+    const { controls, vault } = working();
+    controls.activateSidebar();
+    await vault.open('Notes/a.md', null);
+    expect(controls.whereabouts()).toStrictEqual({ active: 'empty', shown: 'Notes/mine.md' });
+    expect(controls.tabs()).toStrictEqual([{ ...PERSONS_TAB, active: false }, { path: 'Notes/a.md', active: false }]);
+    expect(controls.calls().filter(({ method }) => method === 'setActiveLeaf')).toStrictEqual([
+      call('setActiveLeaf', 'Notes/mine.md', '{"focus":false}'),
+      call('setActiveLeaf', null, '{"focus":true}'),
+    ]);
+  });
+
+  it('open leaves the person in a side panel there when the main area has no tab', async () => {
+    const { controls, vault } = setUp();
+    controls.activateSidebar();
+    await vault.open('Notes/a.md', null);
+    expect(controls.whereabouts().active).toBe('empty');
+    expect(controls.tabs()).toStrictEqual([{ path: 'Notes/a.md', active: false }]);
+  });
+
+  it('open succeeds when there is no leaf to go back to', async () => {
+    const { controls, vault } = setUp();
+    await vault.open('Notes/a.md', null);
+    expect(controls.tabs().map(({ path }) => path)).toStrictEqual(['Notes/a.md']);
+    expect(controls.calls().filter(({ method }) => method === 'setActiveLeaf')).toStrictEqual([]);
+  });
+
+  it('a second open uses the tab again and moves nobody', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', null);
+    const before = controls.calls().length;
+    await vault.open('Notes/b.md', null);
+    expect(controls.whereabouts()).toStrictEqual({ active: 'Notes/mine.md', shown: 'Notes/mine.md' });
+    expect(controls.calls().slice(before).filter(({ method }) => ['getLeaf', 'setActiveLeaf'].includes(method))).toStrictEqual([]);
+  });
+
+  it('show takes the person to the note, in a new tab and in the kept one', async () => {
+    const { controls, vault } = working();
+    await vault.show('Notes/a.md');
+    expect(controls.whereabouts()).toStrictEqual({ active: 'Notes/a.md', shown: 'Notes/a.md' });
+    controls.activateTab('Notes/mine.md');
+    await vault.show('Notes/b.md');
+    expect(controls.whereabouts()).toStrictEqual({ active: 'Notes/b.md', shown: 'Notes/b.md' });
+  });
+
   it('open at a heading leaves the active tab active', async () => {
     const { controls, vault } = working();
     await vault.open('Notes/a.md', 'State');

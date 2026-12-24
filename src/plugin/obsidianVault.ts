@@ -129,11 +129,12 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
 
   const isOurs = ({ tab, shows, opening }: KeptTab): boolean => allTabs().includes(tab) && (opening > 0 || fileIn(tab) === shows);
 
-  const ownTab = (): KeptTab => {
-    if (kept !== null && isOurs(kept)) return kept;
+  const makeTab = (): KeptTab => {
     kept = { tab: app.workspace.getLeaf('tab'), shows: null, opening: 0 };
     return kept;
   };
+
+  const ownTab = (): KeptTab => (kept !== null && isOurs(kept) ? kept : makeTab());
 
   const openIn = async (own: KeptTab, file: TFile, state: OpenViewState): Promise<void> => {
     own.opening += 1;
@@ -145,12 +146,22 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     }
   };
 
-  const isPersonIn = (tab: WorkspaceLeaf): boolean =>
-    app.workspace.getActiveViewOfType(View)?.leaf === tab || app.workspace.getMostRecentLeaf() === tab;
+  const activeTab = (): WorkspaceLeaf | null => app.workspace.getActiveViewOfType(View)?.leaf ?? null;
+
+  const isPersonIn = (tab: WorkspaceLeaf): boolean => activeTab() === tab || app.workspace.getMostRecentLeaf() === tab;
+
+  const makeTabBehind = (): KeptTab => {
+    const active = activeTab();
+    const shown = app.workspace.getMostRecentLeaf();
+    const made = makeTab();
+    if (shown !== null) app.workspace.setActiveLeaf(shown, { focus: active === shown });
+    if (active !== null && active !== shown) app.workspace.setActiveLeaf(active, { focus: true });
+    return made;
+  };
 
   const tabForAgent = (): KeptTab => {
-    if (kept !== null && isPersonIn(kept.tab)) kept = null;
-    return ownTab();
+    if (kept !== null && !isPersonIn(kept.tab) && isOurs(kept)) return kept;
+    return makeTabBehind();
   };
 
   return {
