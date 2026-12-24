@@ -1,6 +1,7 @@
 import type { RequestEvent, ResultEvent } from '../core/events';
 
-const HIDDEN_CHARACTERS = /[\p{Bidi_Control}\p{Cc}\p{Zl}\p{Zp}\u00ad\u180e\u200b-\u200d\u2060\ufeff]/gu;
+const HIDDEN_CHARACTERS =
+  /[\p{Bidi_Control}\p{Cc}\p{Zl}\p{Zp}\u00ad\u180e\u200b\u200c\u2060\ufeff]|(?<!\p{Extended_Pictographic}(?:\ufe0f|\p{Emoji_Modifier})?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
 const CODE_DIGITS = 4;
 const NO_PATH = 'a note';
 

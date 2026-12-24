@@ -79,7 +79,34 @@ describe('visible', () => {
     expect(visible(gear)).toBe(gear);
   });
 
-  it('shows the joiners of an emoji made of several', () => {
-    expect(visible(String.fromCodePoint(0x1f468, 0x200d, 0x1f467))).toBe(`${String.fromCodePoint(0x1f468)}<U+200D>${String.fromCodePoint(0x1f467)}`);
+  it.each([
+    ['three emoji joined into one', String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)],
+    ['a joined emoji with a skin tone', String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)],
+    ['a joined emoji with a variation selector', String.fromCodePoint(0x2764, 0xfe0f, 0x200d, 0x1f525)],
+  ])('leaves %s as it is', (_name, text) => {
+    expect(visible(text)).toBe(text);
+  });
+
+  it('shows a family emoji in the name of a note whole', () => {
+    const path = `Notes/${String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)}.md`;
+    expect(describeResult(resultEvent({ method: 'notes.create', path }))).toBe(`created ${path}`);
+  });
+
+  it.each([
+    ['before a full stop', ['Plan', '.md']],
+    ['between letters', ['a', 'b']],
+    ['between digits', ['1', '2']],
+    ['at the start, before an emoji', ['', String.fromCodePoint(0x1f467)]],
+    ['at the end, after an emoji', [String.fromCodePoint(0x1f467), '']],
+    ['between an emoji and a letter', [String.fromCodePoint(0x1f467), 'a']],
+    ['between a letter and an emoji', ['a', String.fromCodePoint(0x1f467)]],
+    ['between a letter with a variation selector and an emoji', [`a${String.fromCodePoint(0xfe0f)}`, String.fromCodePoint(0x1f467)]],
+  ])('writes a joiner %s as a code', (_name, around) => {
+    expect(visible(around.join(String.fromCodePoint(0x200d)))).toBe(around.join('<U+200D>'));
+  });
+
+  it('writes each of two joiners in a row between emoji as a code', () => {
+    const child = String.fromCodePoint(0x1f467);
+    expect(visible(`${child}${String.fromCodePoint(0x200d, 0x200d)}${child}`)).toBe(`${child}<U+200D><U+200D>${child}`);
   });
 });
