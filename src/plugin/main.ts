@@ -14,6 +14,7 @@ import { CHANGE_ID_LENGTH, LEVELS, LIMITS } from '../shared/protocol';
 import type { BridgeError, Level, UndoResult } from '../shared/protocol';
 import type { Result } from '../shared/result';
 import { launcherPathFor, runtimeDirIn } from '../transport/runtimeDir';
+import { followAdopted } from './adoptedEvents';
 import { BRAIN_VIEW_TYPE, BrainPane } from './brainPane';
 import { createBridge } from './bridge';
 import type { Bridge, BridgeState } from './bridge';
@@ -32,7 +33,7 @@ import { clientConfig } from './settingsText';
 import { LEVEL_WORDS, noticesFor, statusText, undoNotice } from './statusBar';
 import { createVaultSource } from './vaultSource';
 
-type Gate = { readonly adopted: AdoptedLessons; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void };
+type Gate = { readonly adopted: AdoptedLessons; readonly beliefs: FanOut<void>; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void };
 type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
@@ -88,6 +89,7 @@ export default class GatehousePlugin extends Plugin {
   #settings: GatehouseSettings = DEFAULT_SETTINGS;
   #gate: Gate | null = null;
   #unloaded = false;
+  #stopFollowing: () => void = () => undefined;
 
   override async onload(): Promise<void> {
     const { adapter } = this.app.vault;
@@ -108,11 +110,12 @@ export default class GatehousePlugin extends Plugin {
     this.registerView(LIVE_VIEW_TYPE, (leaf) => this.#createLiveView(gate, leaf));
     this.registerView(BRAIN_VIEW_TYPE, (leaf) => this.#createBrainPane(gate, leaf));
     this.addSettingTab(this.#createSettingsTab(gate));
-    this.app.workspace.onLayoutReady(() => this.#apply(gate));
+    this.app.workspace.onLayoutReady(() => this.#start(gate));
   }
 
   override onunload(): void {
     this.#unloaded = true;
+    this.#stopFollowing();
     void this.#gate?.bridge.stop();
     this.#gate?.dispatcher.clear();
     this.app.workspace.detachLeavesOfType(LIVE_VIEW_TYPE);
@@ -134,7 +137,8 @@ export default class GatehousePlugin extends Plugin {
     const store = createLiveStore(CLOCK);
     const events = fanOut<LiveEvent>([store.push]);
     const clients = fanOut<readonly string[]>([store.setClients]);
-    const adopted = createAdoptedLessons(stored, { save: () => this.#save(adopted), changed: () => undefined });
+    const beliefs = fanOut<void>([]);
+    const adopted = createAdoptedLessons(stored, { save: () => this.#save(adopted), changed: beliefs.send });
     const dispatcher = createDispatcher({
       vault,
       fs,
@@ -172,7 +176,7 @@ export default class GatehousePlugin extends Plugin {
       onState,
       onEvent: events.send,
     });
-    const gate: Gate = { adopted, lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus };
+    const gate: Gate = { adopted, beliefs, lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus };
     item.classList.add(CLICKABLE_CLASS);
     item.addEventListener('click', (event) => this.#showMenu(gate, event));
     return gate;
@@ -203,10 +207,10 @@ export default class GatehousePlugin extends Plugin {
     });
   }
 
-  #createBrainPane({ bridge, events, clients, vault, lessonsFolderFrom }: Gate, leaf: WorkspaceLeaf): BrainPane {
+  #createBrainPane({ adopted, beliefs, bridge, events, clients, vault, lessonsFolderFrom }: Gate, leaf: WorkspaceLeaf): BrainPane {
     return new BrainPane(leaf, {
       createView: createBrainView,
-      vault: createVaultSource(this.app, () => lessonsFolderFrom(this.#settings.lessonsFolder)),
+      vault: createVaultSource(this.app, { current: () => ({ folder: lessonsFolderFrom(this.#settings.lessonsFolder), isAdopted: adopted.has }), onChange: beliefs.add }),
       colourOf: colourFor,
       onEvent: events.add,
       clients: () => bridge.state().clients,
@@ -258,6 +262,12 @@ export default class GatehousePlugin extends Plugin {
     raiseNotice(undoNotice(await undo(dispatcher)));
   }
 
+  async #start(gate: Gate): Promise<void> {
+    if (this.#unloaded) return;
+    this.#stopFollowing = followAdopted(this.app.vault, gate.adopted);
+    await this.#apply(gate);
+  }
+
   async #apply(gate: Gate): Promise<void> {
     if (this.#unloaded) return;
     await gate.bridge.apply();
@@ -273,6 +283,7 @@ export default class GatehousePlugin extends Plugin {
   async #change(gate: Gate, change: Partial<GatehouseSettings>): Promise<void> {
     if (this.#unloaded) return;
     this.#settings = { ...this.#settings, ...change };
+    gate.beliefs.send();
     await this.#saveSettings(gate);
   }
 

@@ -31,6 +31,8 @@ type World = {
   readonly opened: string[];
   readonly notices: string[];
   readonly folder: { path: string | null };
+  readonly adopted: Set<string>;
+  readonly beliefs: FanOut<void>;
 };
 
 const settle = async (): Promise<void> => {
@@ -52,10 +54,12 @@ const makeWorld = (): World => {
   const opened: string[] = [];
   const notices: string[] = [];
   const folder: { path: string | null } = { path: 'Lessons' };
+  const adopted = new Set([LESSON]);
+  const beliefs = fanOut<void>([]);
   const leaf = app.workspace.getLeaf('tab');
   const pane = new BrainPane(leaf, {
     createView: standIn.create,
-    vault: createVaultSource(app, () => folder.path),
+    vault: createVaultSource(app, { current: () => ({ folder: folder.path, isAdopted: (path) => adopted.has(path) }), onChange: beliefs.add }),
     colourOf: colourFor,
     onEvent: events.add,
     clients: () => ['already-here'],
@@ -71,7 +75,7 @@ const makeWorld = (): World => {
   const shown = controls.sideViews()[0];
   if (shown === undefined) throw new Error('no view');
   const content = shown.contentEl;
-  return { pane, controls, content, win: content.ownerDocument.defaultView, standIn, events, clients, opened, notices, folder };
+  return { pane, controls, content, win: content.ownerDocument.defaultView, standIn, events, clients, opened, notices, folder, adopted, beliefs };
 };
 
 const openPane = async (prepare: (world: World) => void = () => undefined): Promise<World> => {
@@ -95,6 +99,29 @@ const passWindow = async ({ win }: World): Promise<void> => {
 };
 
 const idsOf = (graph: BrainGraph | undefined): readonly string[] | undefined => graph?.nodes.map(({ id }) => id);
+
+describe('a change of what is believed', () => {
+  const kinds = ({ graph }: { readonly graph: BrainGraph }): readonly string[] => graph.nodes.map(({ kind }) => kind);
+
+  it.each([
+    { name: 'the adopted set', change: ({ adopted }: World) => adopted.clear() },
+    { name: 'the folder', change: ({ folder }: World) => void (folder.path = null) },
+  ])('draws the brain again when $name changes, with no change of the vault', async ({ change }) => {
+    const world = await openPane();
+    change(world);
+    world.beliefs.send();
+    await passWindow(world);
+    expect(brainOf(world).graphs.map(kinds)).toEqual([['note', 'note', 'note']]);
+  });
+
+  it('is no longer listened to once the pane is closed', async () => {
+    const world = await openPane();
+    await world.pane.onClose();
+    world.adopted.clear();
+    world.beliefs.send();
+    expect(world.win.timers()).toEqual([]);
+  });
+});
 
 describe('the brain pane as it opens', () => {
   it('has its type and its name, and is not a place the app opens notes in', async () => {
@@ -124,6 +151,7 @@ describe('the brain pane as it opens', () => {
   it.each([
     { name: 'the lessons are switched off', prepare: ({ folder }: World) => void (folder.path = null) },
     { name: 'the note cannot be read', prepare: ({ controls }: World) => controls.failRead(LESSON) },
+    { name: 'Gatehouse did not adopt it', prepare: ({ adopted }: World) => adopted.clear() },
     { name: 'the folder is another one', prepare: ({ folder }: World) => void (folder.path = 'Less') },
   ])('draws a lesson as a note when $name', async ({ prepare }) => {
     const { options } = brainOf(await openPane(prepare));

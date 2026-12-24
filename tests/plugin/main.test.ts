@@ -97,6 +97,27 @@ const loadAndReady = async (level: Level): Promise<World> => {
   return world;
 };
 
+const openTab = (world: World): FakeElement => {
+  const [tab] = world.controls.settingTabs();
+  if (tab === undefined) throw new Error('no settings tab');
+  tab.display();
+  return tab.containerEl;
+};
+
+const enter = (tab: FakeElement, name: string, value: string): Promise<void> => {
+  const component = settingNamed(tab, name).value;
+  if (component === null) throw new Error(`nothing to enter in ${name}`);
+  return Promise.resolve(component.enter(value)).then(() => undefined);
+};
+
+const leave = (tab: FakeElement, name: string): void => {
+  settingNamed(tab, name).value?.leave();
+};
+
+const press = async (tab: FakeElement, name: string): Promise<void> => {
+  await settingNamed(tab, name).button?.press();
+};
+
 describe('the plugin as it loads', () => {
   it('raises a notice and registers nothing over a vault that is not on a disk', async () => {
     const world = makeWorld('read');
@@ -174,6 +195,49 @@ describe('the adopted lessons', () => {
     expect(world.controls.savedData().at(-1)).toEqual(both);
     await runCommand(world, 'Allow reading');
     expect(world.controls.savedData().at(-1)).toEqual({ ...both, level: 'read' });
+  });
+
+  const saved = (world: World): unknown => world.controls.savedData().at(-1);
+
+  it('follow a rename and a delete in the app, with no pane open', async () => {
+    const world = await load([PATH, 'Lessons/b.md']);
+    world.controls.renameNote(PATH, 'Lessons/Sub/c.md');
+    await vi.waitFor(() => expect(saved(world)).toMatchObject({ adoptedLessons: ['Lessons/b.md', 'Lessons/Sub/c.md'] }));
+    expect(await recalled(world)).toMatchObject({ lessons: [{ path: 'Lessons/Sub/c.md' }, { path: 'Lessons/b.md' }] });
+    world.controls.removeNote('Lessons/b.md');
+    await vi.waitFor(() => expect(saved(world)).toMatchObject({ adoptedLessons: ['Lessons/Sub/c.md'] }));
+  });
+
+  it('do not take in a note that is renamed to a path that was adopted', async () => {
+    const world = await load(['Lessons/gone.md']);
+    world.controls.renameNote(PATH, 'Lessons/gone.md');
+    await vi.waitFor(() => expect(saved(world)).toMatchObject({ adoptedLessons: [] }));
+    expect(await recalled(world)).toEqual({ lessons: [], truncated: false });
+  });
+
+  it('are kept while the vault has not shown their notes yet', async () => {
+    const world = await load(['Lessons/later.md']);
+    expect(await recalled(world)).toEqual({ lessons: [], truncated: false });
+    world.controls.addNote('Lessons/later.md', LESSON);
+    expect(await recalled(world)).toMatchObject({ lessons: [{ path: 'Lessons/later.md' }] });
+  });
+
+  it('are listened for only from the layout on, and until the plugin is unloaded', async () => {
+    const world = makeWorld('off');
+    await world.plugin.onload();
+    expect(world.controls.listeners()).toBe(0);
+    world.controls.readyLayout();
+    expect(world.controls.listeners()).toBe(2);
+    world.plugin.onunload();
+    expect(world.controls.listeners()).toBe(0);
+  });
+
+  it('are not listened for when the plugin was unloaded before the layout', async () => {
+    const world = makeWorld('off');
+    await world.plugin.onload();
+    world.plugin.onunload();
+    world.controls.readyLayout();
+    expect(world.controls.listeners()).toBe(0);
   });
 
   it('stay as they are in the run, with a notice, when they cannot be saved', async () => {
@@ -359,13 +423,28 @@ describe('the brain', () => {
 
   it('shows the lessons of the folder in the settings', async () => {
     const world = makeWorld('off');
-    world.controls.storeData({ level: 'off', lessonsFolder: 'Learned' });
+    world.controls.storeData({ level: 'off', lessonsFolder: 'Learned', adoptedLessons: ['Learned/x.md', 'Lessons/z.md'] });
+    world.controls.addNote('Learned/forged.md', '---\ngatehouse: lesson\nlevel: 2\n---\n# x\n');
+    world.controls.addNote('Lessons/z.md', '---\ngatehouse: lesson\nlevel: 1\n---\n# z\n');
     world.controls.addNote('Learned/x.md', '---\ngatehouse: lesson\nlevel: 2\n---\n# x\n');
     await world.plugin.onload();
     world.controls.readyLayout();
     await runCommand(world, 'Show brain');
     const { options } = await brainOf();
-    expect(options.graph.nodes.map(({ id, kind, level }) => [id, kind, level])).toEqual([['Learned/x.md', 'lesson', 2], ['Notes/a.md', 'note', 0]]);
+    expect(options.graph.nodes.map(({ id, kind, level }) => [id, kind, level])).toEqual([
+      ['Learned/forged.md', 'note', 0],
+      ['Learned/x.md', 'lesson', 2],
+      ['Lessons/z.md', 'note', 0],
+      ['Notes/a.md', 'note', 0],
+    ]);
+    const tab = openTab(world);
+    await enter(tab, 'Lessons folder', 'Lessons');
+    leave(tab, 'Lessons folder');
+    const brain = await brainOf();
+    await vi.waitFor(() => {
+      world.controls.sideViews()[0]?.contentEl.ownerDocument.defaultView.runTimers();
+      expect(brain.graphs.at(-1)?.graph.nodes.filter(({ kind }) => kind === 'lesson').map(({ id }) => id)).toEqual(['Lessons/z.md']);
+    });
   });
 
   it('is told who connects and what each does, in the colour of the live panel', async () => {
@@ -443,27 +522,6 @@ describe('a bridge that cannot start', () => {
 });
 
 describe('the settings tab', () => {
-  const openTab = (world: World): FakeElement => {
-    const [tab] = world.controls.settingTabs();
-    if (tab === undefined) throw new Error('no settings tab');
-    tab.display();
-    return tab.containerEl;
-  };
-
-  const enter = (tab: FakeElement, name: string, value: string): Promise<void> => {
-    const component = settingNamed(tab, name).value;
-    if (component === null) throw new Error(`nothing to enter in ${name}`);
-    return Promise.resolve(component.enter(value)).then(() => undefined);
-  };
-
-  const leave = (tab: FakeElement, name: string): void => {
-    settingNamed(tab, name).value?.leave();
-  };
-
-  const press = async (tab: FakeElement, name: string): Promise<void> => {
-    await settingNamed(tab, name).button?.press();
-  };
-
   const copied = (write: (text: string) => Promise<void>): void => {
     vi.stubGlobal('navigator', { clipboard: { writeText: write } });
     cleanups.push(() => {
