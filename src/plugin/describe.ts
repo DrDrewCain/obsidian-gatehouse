@@ -1,0 +1,51 @@
+import type { RequestEvent, ResultEvent } from '../core/events';
+
+const HIDDEN_CHARACTERS = /[\p{Bidi_Control}\p{Cc}\p{Zl}\p{Zp}]/gu;
+const CODE_DIGITS = 4;
+const NO_PATH = 'a note';
+
+type RequestWords = (path: string, heading: string | null) => string;
+type ResultWords = (path: string) => string;
+
+const REQUEST_WORDS: Readonly<Record<RequestEvent['method'], RequestWords>> = {
+  'vault.info': () => 'looking at the vault',
+  'notes.list': () => 'listing notes',
+  'notes.search': () => 'searching',
+  'notes.read': (path) => `reading ${path}`,
+  'notes.open': (path) => `opening ${path}`,
+  'notes.create': (path) => `creating ${path}`,
+  'notes.append': (path) => `adding to ${path}`,
+  'notes.insertAfterHeading': (path, heading) => (heading === null ? `adding to ${path}` : `adding under "${heading}" in ${path}`),
+  'notes.replace': (path) => `changing ${path}`,
+  'notes.setProperty': (path) => `setting a property on ${path}`,
+  'changes.list': () => 'listing changes',
+  'changes.undo': () => 'undoing a change',
+};
+
+const RESULT_WORDS: Readonly<Record<ResultEvent['method'], ResultWords>> = {
+  'vault.info': () => 'looked at the vault',
+  'notes.list': () => 'listed notes',
+  'notes.search': () => 'searched',
+  'notes.read': (path) => `read ${path}`,
+  'notes.open': (path) => `opened ${path}`,
+  'notes.create': (path) => `created ${path}`,
+  'notes.append': (path) => `added to ${path}`,
+  'notes.insertAfterHeading': (path) => `added to ${path}`,
+  'notes.replace': (path) => `changed ${path}`,
+  'notes.setProperty': (path) => `set a property on ${path}`,
+  'changes.list': () => 'listed changes',
+  'changes.undo': (path) => `undid a change to ${path}`,
+  unknown: () => 'sent an unknown request',
+};
+
+const codeOf = (character: string): string => `<U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(CODE_DIGITS, '0')}>`;
+
+export const visible = (text: string): string => text.replace(HIDDEN_CHARACTERS, codeOf);
+
+const shownPath = (path: string | null): string => (path === null ? NO_PATH : visible(path));
+
+export const describeRequest = (event: RequestEvent): string =>
+  REQUEST_WORDS[event.method](shownPath(event.path), event.heading === null ? null : visible(event.heading));
+
+export const describeResult = (event: ResultEvent): string =>
+  event.ok ? RESULT_WORDS[event.method](shownPath(event.path)) : `was refused: ${event.code ?? 'INTERNAL'}`;
