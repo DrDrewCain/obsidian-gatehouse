@@ -1,13 +1,11 @@
 import type { BridgeError, Level, UndoResult } from '../shared/protocol';
 import type { Result } from '../shared/result';
 import type { BridgeState } from './bridge';
-import { visible } from './describe';
+import { quoted, visible } from './describe';
 
 export const LEVEL_WORDS: Readonly<Record<Level, string>> = { off: 'Off', read: 'Read', edit: 'Edit' };
 
 const PROBLEM_WORD = 'problem';
-
-const quoted = (name: string): string => `“${name}”`;
 
 export const statusText = (level: Level, state: BridgeState): string => {
   const hasProblem = state.problem !== null;

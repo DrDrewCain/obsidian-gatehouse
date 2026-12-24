@@ -202,6 +202,13 @@ describe('the live view', () => {
     expect(world.content.all('gatehouse-place')).toEqual([]);
   });
 
+  it('draws the line of a client that was turned away as one sentence with its name', async () => {
+    const world = await openView();
+    world.store.push(resultEvent({ client: 'other', method: 'hello', path: null, ok: false, code: 'RATE_LIMITED' }));
+    world.win.runFrames();
+    expect(textsOf(world, 'gatehouse-refused')).toEqual(['“other” was turned away: too many connections in a short time']);
+  });
+
   it('draws the note of a refused line under its words, as a link', async () => {
     const world = await openView();
     const path = `Lessons/a${String.fromCodePoint(0x202e)}b.md`;

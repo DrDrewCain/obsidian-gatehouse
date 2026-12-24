@@ -190,10 +190,9 @@ export class GatehouseLiveView extends ItemView {
     const doc = list.ownerDocument;
     const item = element(doc, 'li', line.ok ? 'gatehouse-line' : 'gatehouse-line gatehouse-refused');
     if (!line.own) item.append(dot(doc, line.colour));
-    item.append(
-      element(doc, 'span', 'gatehouse-name', line.own ? OWN_NAME : line.client),
-      lineText(doc, line, (path) => void this.#deps.open(path)),
-    );
+    const name = line.own ? OWN_NAME : line.client;
+    if (name !== null) item.append(element(doc, 'span', 'gatehouse-name', name));
+    item.append(lineText(doc, line, (path) => void this.#deps.open(path)));
     list.prepend(item);
     const row: Row = { element: item, changeId: line.changeId, undo: null };
     this.#rows.set(line, row);

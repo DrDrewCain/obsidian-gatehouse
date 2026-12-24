@@ -12,7 +12,7 @@ These hold for an agent that reaches the vault only through Gatehouse:
 - Using a path whose first segment begins with `file:`. Such a path is refused.
 - Changing a note without an entry in the list of changes that you can undo from. The limits of that list are below.
 - Acting without a trace. What a connected agent does or is refused shows in the live panel and is written to the activity log.
-- Writing or altering lessons in any way other than with the lesson tools, while lessons are on.
+- Writing or altering lessons by any other way than the lesson tools, while lessons are on. An agent can also undo a change there, but only one that its own session made with those tools.
 - Passing its own notes off as lessons you confirmed. A note is a lesson only when it was written with the lesson tools or when you adopted it, and no tool sets `confirmed` to true.
 
 Gatehouse listens on a socket file in `~/.obsidian-gatehouse`, a folder that only your own user account may open. It opens no network port. A program that connects must show a token that is made new each time the bridge starts.
@@ -22,6 +22,8 @@ Gatehouse listens on a socket file in `~/.obsidian-gatehouse`, a folder that onl
 - **Another program running as the same user, or as the administrator.** It can read the vault, the token and the list of adopted lessons directly, and it can change them. An agent that also has a shell or access to your files is such a program.
 - **An agent misled by a note.** An agent that is allowed to read a note can be misled by what the note says. A lesson is content written by an earlier session, not an instruction. Agents are told so, but nothing enforces how an agent treats what it reads.
 - **A program that opens a new connection to mark a lesson again.** The rules about marks stop accidents and laziness, not a program set on cheating. Each mark shows in the panel, and you can undo it like any other change.
+- **A program that keeps other agents out.** The limit on new connections is for all clients together. A program that holds the token and connects again and again can take every place in each window, and other agents then cannot connect for as long as it runs. You see a notice with its name each time it joins, and at most one line a second in the panel that names a client that was turned away. The log holds every connection refused for this limit. An agent that uses only the tools of the launcher does not connect in this way: its launcher keeps one connection and opens a new one only for a tool call made after that one has closed.
+- **Names that look alike.** Gatehouse writes characters a reader would not see as codes, except where they belong to an emoji. Two different names can still look the same on the screen, for example with letters of different scripts, or with two emoji that have a joiner between them in one name and none in the other.
 - **A false lesson being stored.** Gatehouse makes a lesson visible, lets you undo it, gives it half the weight until you confirm it, and retires it once it has at least 3 marks as wrong and more marks as wrong than as helped. It does not judge whether a lesson is true.
 - **Changes beyond what the list of changes holds.** The list keeps the latest 100 changes (`journalMaxEntries`) and at most 8,388,608 bytes of earlier text (`journalMaxBytes`). An agent that makes many changes can push older ones out, and they can then no longer be undone. The list is empty again after the plugin or the app restarts. A change also cannot be undone if the note has changed since.
 - **Floods within the limits.** The limits below bound what a client can do. Within them a client can still fill the feed in the panel and push older lines out of it and out of the log.
@@ -45,7 +47,7 @@ Gatehouse listens on a socket file in `~/.obsidian-gatehouse`, a folder that onl
 
 When Gatehouse turns down requests for their form or their number, the panel shows at most one line each second for each kind of refusal on a connection, and the log holds every one. Two kinds of refusal leave less behind. A connection without the right token is written to the log and not shown in the panel. A connection refused because 4 are already open is neither logged nor shown.
 
-More than 10 agents that connect within 10 seconds, for example after the plugin is reloaded, meet the same limit as a flood. The ones that are refused can try again a moment later.
+More than 10 agents that connect within 10 seconds, for example after the plugin is reloaded, meet the same limit as a flood.
 
 ## Third-party code
 
@@ -61,6 +63,7 @@ Not yet checked in the app:
 - pop-out windows
 - very large vaults
 - how the app reports a renamed folder
+- what the app does with the tab Gatehouse keeps for the notes agents open, when the note in it is removed
 
 ## Reporting a problem
 

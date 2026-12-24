@@ -6,6 +6,7 @@ import { visible } from './describe';
 import type { ListNote } from './settingsText';
 
 export type AdoptionLine = { readonly text: string; readonly fromNote: boolean };
+export type AdoptionText = { readonly read: readonly AdoptionLine[]; readonly own: readonly string[] };
 
 export const ADOPT_NAME = 'Adopt this note as a lesson';
 export const DROP_NAME = 'Stop treating this note as a lesson';
@@ -35,13 +36,24 @@ const evidenceLines = ({ evidence }: Lesson): readonly AdoptionLine[] => {
 
 const sourceLines = ({ sources }: Lesson, isLesson: (path: string) => boolean): readonly AdoptionLine[] =>
   sources.length === 0
-    ? [own('Sources: none')]
+    ? []
     : [
         own('It says it rests on these lessons:'),
         { text: sources.map((path) => `${visible(path)}${isLesson(path) ? '' : ' (not a lesson)'}`).join('\n'), fromNote: true },
       ];
 
-export const adoptionLines = (lesson: Lesson, isLesson: (path: string) => boolean): readonly AdoptionLine[] => [
+const strangersText = (count: number): string => {
+  if (count === 0) return '';
+  return count === 1 ? ' 1 of them is not a lesson.' : ` ${count} of them are not lessons.`;
+};
+
+const sourcesText = ({ sources }: Lesson, isLesson: (path: string) => boolean): string => {
+  const { length } = sources;
+  if (length === 0) return 'Sources: none';
+  return `It says it rests on ${length} ${length === 1 ? 'lesson' : 'lessons'}.${strangersText(sources.filter((path) => !isLesson(path)).length)}`;
+};
+
+const readLines = (lesson: Lesson, isLesson: (path: string) => boolean): readonly AdoptionLine[] => [
   own(`Title: ${visible(lesson.title)}`),
   own(`Level: ${lesson.level}`),
   own(`Helped ${lesson.helped}, wrong ${lesson.wrong}`),
@@ -49,9 +61,12 @@ export const adoptionLines = (lesson: Lesson, isLesson: (path: string) => boolea
   ...statementLines(lesson),
   ...evidenceLines(lesson),
   ...sourceLines(lesson, isLesson),
-  own(`Confirmed: ${lesson.confirmed ? 'yes' : 'no'}`),
-  ...(lesson.confirmed ? [own(CONFIRMED_LINE)] : []),
 ];
+
+export const adoptionText = (lesson: Lesson, isLesson: (path: string) => boolean): AdoptionText => ({
+  read: readLines(lesson, isLesson),
+  own: [sourcesText(lesson, isLesson), `Confirmed: ${lesson.confirmed ? 'yes' : 'no'}`, ...(lesson.confirmed ? [CONFIRMED_LINE] : [])],
+});
 
 const countedText = (count: number, atLeast: string): string =>
   count === 1

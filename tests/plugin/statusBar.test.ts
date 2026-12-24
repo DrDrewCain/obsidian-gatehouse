@@ -76,6 +76,14 @@ describe('a client that takes a name made to mislead', () => {
   });
 });
 
+describe('a quotation mark in the name of a client', () => {
+  it('is written as its code in the status and in the notice', () => {
+    const named = stateOf({ clients: ['a” · “b'] });
+    expect(statusText('edit', named)).toBe('Gatehouse: Edit · “a<U+201D> · <U+201C>b”');
+    expect(noticesFor('edit', stateOf(), named)).toEqual(['Gatehouse: “a<U+201D> · <U+201C>b” connected (Edit)']);
+  });
+});
+
 describe('the notice for an undo', () => {
   const undone = (path: string) => ok({ id: 'c1', path, restored: 'content' } as const);
 
@@ -85,6 +93,10 @@ describe('the notice for an undo', () => {
 
   it('shows a hidden character of the path as its code', () => {
     expect(undoNotice(undone(`Notes/a${String.fromCodePoint(0x202e)}b.md`))).toBe('Gatehouse: undid the change to “Notes/a<U+202E>b.md”');
+  });
+
+  it('writes a quotation mark of the path as its code, so that one note is not read as two', () => {
+    expect(undoNotice(undone('Notes/a.md” and “Private/keys.md'))).toBe('Gatehouse: undid the change to “Notes/a.md<U+201D> and <U+201C>Private/keys.md”');
   });
 
   it('gives the reason of a refusal', () => {

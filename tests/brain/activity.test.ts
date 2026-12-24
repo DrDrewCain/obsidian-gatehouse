@@ -191,6 +191,15 @@ describe('a result that is not ok', () => {
   });
 });
 
+describe('a client that was turned away', () => {
+  it('does not warm the spark of the one of that name that is here', () => {
+    const { activity, at } = bench();
+    activity.setClients([AGENT]);
+    at(1000, result({ method: 'hello', path: null, ok: false, code: 'RATE_LIMITED' }));
+    expect(Math.max(...watch(activity, 1000, 2000).map(({ agents }) => agents[0]?.heat ?? Number.NaN))).toBe(0);
+  });
+});
+
 describe('the origin', () => {
   it('shows a person in white and moves no spark, even under the name of an agent', () => {
     const { activity, at } = bench();

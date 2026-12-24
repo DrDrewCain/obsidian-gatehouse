@@ -5,7 +5,7 @@ import type { Lesson } from '../core/lessons';
 import { err, ok } from '../shared/result';
 import type { Result } from '../shared/result';
 import { AdoptDialog } from './adoptDialog';
-import { adoptionLines } from './adoptText';
+import { adoptionText } from './adoptText';
 
 export type AdoptDeps = {
   readonly app: App;
@@ -68,7 +68,7 @@ export const createAdoptCommands = ({ app, adopted, lessonsFolder, isOver, notif
       const candidate = file === null ? err(NO_NOTE) : await candidateAt(file);
       if (isOver()) return;
       if (!candidate.ok) notify(candidate.error);
-      else if (file !== null) new AdoptDialog(app, adoptionLines(candidate.value.lesson, lessonTest()), () => void confirm(file, candidate.value)).open();
+      else if (file !== null) new AdoptDialog(app, adoptionText(candidate.value.lesson, lessonTest()), () => void confirm(file, candidate.value)).open();
     },
     drop: async () => {
       const path = app.workspace.getActiveFile()?.path;

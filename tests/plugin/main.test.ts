@@ -349,8 +349,10 @@ describe('the commands that adopt and drop a lesson', () => {
       'Alpha.',
       'It says it rests on these lessons:',
       'Lessons/x.md (not a lesson)\nLessons/y.md (not a lesson)\nLessons/b.md',
-      'Confirmed: yes',
-      'This note says you confirmed it. Adopting it means you do.',
+    ]);
+    expect(modal.contentEl.children.map(({ className }) => className)).toEqual(['gatehouse-adoption', 'gatehouse-own', 'modal-button-container']);
+    expect(modal.contentEl.all('gatehouse-own').map((part) => part.children.map(({ textContent }) => textContent))).toEqual([
+      ['It says it rests on 3 lessons. 2 of them are not lessons.', 'Confirmed: yes', 'This note says you confirmed it. Adopting it means you do.'],
     ]);
     expect(modal.contentEl.all('gatehouse-adoption').map((part) => part.all('gatehouse-from-note').length)).toEqual([2]);
     expect(modal.contentEl.all('gatehouse-choice').map(({ textContent }) => textContent)).toEqual(['Adopt', 'Cancel']);

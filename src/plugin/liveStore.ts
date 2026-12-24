@@ -4,7 +4,7 @@ import { LIMITS } from '../shared/protocol';
 import { describeRequest, describeResult } from './describe';
 
 export type LiveClient = { readonly name: string; readonly colour: number; readonly doing: string | null };
-export type FeedLine = { readonly time: string; readonly own: boolean; readonly client: string; readonly colour: number; readonly text: string; readonly path: string | null; readonly changeId: string | null; readonly ok: boolean };
+export type FeedLine = { readonly time: string; readonly own: boolean; readonly client: string | null; readonly colour: number; readonly text: string; readonly path: string | null; readonly changeId: string | null; readonly ok: boolean };
 export type LeftClient = { readonly name: string; readonly colour: number; readonly at: number };
 export type LiveSnapshot = { readonly clients: readonly LiveClient[]; readonly left: readonly LeftClient[]; readonly feed: readonly FeedLine[] };
 export type LiveStore = { readonly setClients: (names: readonly string[]) => void; readonly push: (event: LiveEvent) => void; readonly snapshot: () => LiveSnapshot; readonly subscribe: (listener: () => void) => () => void };
@@ -51,7 +51,7 @@ const leftAfter = (left: readonly LeftClient[], before: readonly string[], after
 const lineOf = (event: ResultEvent): FeedLine => ({
   time: event.time,
   own: event.origin === 'person',
-  client: event.client,
+  client: event.method === 'hello' ? null : event.client,
   colour: colourFor(event.client),
   text: describeResult(event),
   path: event.path,
@@ -87,7 +87,7 @@ export const createLiveStore = (clock: Clock): LiveStore => {
       notify();
     },
     push: (event) => {
-      if (event.origin === 'agent' && names.includes(event.client)) {
+      if (event.origin === 'agent' && event.method !== 'hello' && names.includes(event.client)) {
         actions.set(event.client, { text: event.kind === 'request' ? describeRequest(event) : describeResult(event), at: clock.now() });
       }
       if (event.kind === 'result') feed = [lineOf(event), ...feed].slice(0, LIMITS.liveFeedEntries);

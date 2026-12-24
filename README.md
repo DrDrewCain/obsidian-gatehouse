@@ -94,7 +94,7 @@ A note is a lesson only when Gatehouse has adopted it, not because of where it s
 
 While lessons are on, agents can change the notes in the lessons folder only with the lesson tools, and can undo there only what they did with those tools in the same session. If an adopted note is changed through Gatehouse in any other way, it stops being a lesson until you adopt it again. Your own edits, and renaming a note in Obsidian while the plugin runs, leave it adopted.
 
-Gatehouse keeps the list of adopted notes in its own settings file. An entry whose note is gone stays on the list until you press `Forget them` in the settings.
+Gatehouse keeps the list of adopted notes in its own settings file. While the plugin runs, an entry follows its note when you rename the note in Obsidian, and goes when you delete it there. An entry whose note was removed while the plugin was not running stays on the list until you press `Forget them` in the settings.
 
 Each connection is a session with its own id. A session may mark a lesson once, and may not mark its own lesson as having helped. A program can open a new connection to mark again, so these rules stop accidents and laziness, not a program set on cheating.
 
@@ -110,7 +110,7 @@ Make a vault of sample notes in an empty folder. Give the whole path:
 node dev/seed-vault.mjs <empty folder>
 ```
 
-Then put the three plugin files into that vault, open it in Obsidian, enable Gatehouse and choose a level. Seed the folder before you add the plugin, because the script refuses a folder that already holds files it did not make.
+Then put the three plugin files into that vault, open it in Obsidian, enable Gatehouse and choose a level. Seed the folder before you add the plugin, because the script refuses a folder that is not empty, unless the script itself seeded it. In a folder it seeded, it writes the notes that are missing and overwrites nothing. It also refuses a folder that Obsidian has already opened as a vault.
 
 Now run a session of a demo agent against it, again with the whole path:
 

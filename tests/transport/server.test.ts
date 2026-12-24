@@ -846,16 +846,18 @@ describe('a client that connects again and again', () => {
     expect(await visits(socketPath, 1, WRONG_TOKEN)).toEqual([failure(1, 'UNAUTHORIZED', UNAUTHORIZED_MESSAGE)]);
   });
 
-  it('raises one event a second for those refusals, under the name unknown', async () => {
+  it('raises one event a second for those refusals, under the name of the first client turned away', async () => {
     const time = manualClock();
     const { socketPath, events } = await startBridge({ clock: time.clock, limits: { acceptedHellosPerWindow: 1 } });
-    await visits(socketPath, 5);
+    await visits(socketPath, 1);
+    await visit(socketPath, TOKEN, 'other <x>');
+    await visits(socketPath, 3);
     time.advance(999);
     await visits(socketPath, 2);
     time.advance(1);
     await visits(socketPath, 2);
-    const refusal = (ms: number): LiveEvent => ({ kind: 'result', time: new Date(START_TIME + ms).toISOString(), origin: 'agent', client: 'unknown', method: 'unknown', path: null, ok: false, code: 'RATE_LIMITED', changeId: null });
-    expect(events).toEqual([refusal(0), refusal(1000)]);
+    const refusal = (ms: number, client: string): LiveEvent => ({ kind: 'result', time: new Date(START_TIME + ms).toISOString(), origin: 'agent', client, method: 'hello', path: null, ok: false, code: 'RATE_LIMITED', changeId: null });
+    expect(events).toEqual([refusal(0, 'other x'), refusal(1000, 'churn')]);
   });
 });
 

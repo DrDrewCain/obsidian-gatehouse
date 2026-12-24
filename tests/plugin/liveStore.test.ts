@@ -101,6 +101,16 @@ describe('the live store', () => {
     ]);
   });
 
+  it('says that a client was turned away, and not that the one of that name here did it', () => {
+    const { store } = makeWorld();
+    store.push(requestEvent());
+    store.push(resultEvent({ method: 'hello', path: null, ok: false, code: 'RATE_LIMITED' }));
+    expect(doingOf(store, 'claude-code')).toBe('reading Notes/a.md');
+    expect(store.snapshot().feed.map(({ client, text, ok }) => ({ client, text, ok }))).toEqual([
+      { client: null, text: '“claude-code” was turned away: too many connections in a short time', ok: false },
+    ]);
+  });
+
   it('forgets what a client was doing once the time has passed', () => {
     const { store, time } = makeWorld();
     store.push(requestEvent());
