@@ -448,6 +448,7 @@ describe('createObsidianVault: open', () => {
       call('getAbstractFileByPath', 'Notes/a.md'),
       call('getLeaf', null, '"tab"'),
       call('openFile', 'Notes/a.md', '{"active":false,"eState":{"subpath":"#State"}}'),
+      call('getAbstractFileByPath', 'Notes/a.md'),
     ]);
   });
 
@@ -547,6 +548,51 @@ describe('createObsidianVault: the one tab Gatehouse opens notes in', () => {
     expect(controls.tabs()).toStrictEqual([{ ...PERSONS_TAB, active: false }, { path: 'Notes/b.md', active: true }]);
   });
 
+  it.each(['open', 'show'] as const)('%s leaves the kept tab to the person who went to another note in it and moved away, and one new tab is used from then on', async (use) => {
+    const { controls, vault } = working();
+    controls.addNote('Notes/own.md', 'own\n');
+    await vault.show('Notes/a.md');
+    controls.navigateTab('Notes/a.md', 'Notes/own.md');
+    controls.activateTab('Notes/mine.md');
+    await (use === 'open' ? vault.open('Notes/b.md', null) : vault.show('Notes/b.md'));
+    expect(controls.tabs().map(({ path }) => path)).toStrictEqual(['Notes/mine.md', 'Notes/own.md', 'Notes/b.md']);
+    controls.activateTab('Notes/mine.md');
+    await vault.open('Notes/a.md', null);
+    expect(controls.tabs().map(({ path }) => path)).toStrictEqual(['Notes/mine.md', 'Notes/own.md', 'Notes/a.md']);
+  });
+
+  it('show leaves the kept tab to the person who is in it at another note', async () => {
+    const { controls, vault } = working();
+    await vault.show('Notes/a.md');
+    controls.navigateTab('Notes/a.md', 'Notes/mine.md');
+    await vault.show('Notes/b.md');
+    expect(controls.tabs().map(({ path }) => path)).toStrictEqual(['Notes/mine.md', 'Notes/mine.md', 'Notes/b.md']);
+  });
+
+  it('open leaves the kept tab to the person who emptied it', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', null);
+    controls.emptyTab('Notes/a.md');
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs().map(({ path }) => path)).toStrictEqual(['Notes/mine.md', null, 'Notes/b.md']);
+  });
+
+  it('open keeps its tab when the note in it was renamed', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', null);
+    controls.renameNote('Notes/a.md', 'Notes/renamed.md');
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/b.md', active: false }]);
+  });
+
+  it('opens of a note the app does not show in a tab use one tab', async () => {
+    const { controls, vault } = working();
+    controls.refuseToShow('Notes/a.md');
+    await vault.open('Notes/a.md', null);
+    await vault.open('Notes/a.md', null);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: null, active: false }]);
+  });
+
   it('a tab the person closed is replaced by one new tab', async () => {
     const { controls, vault } = working();
     await vault.open('Notes/a.md', null);
@@ -566,7 +612,7 @@ describe('createObsidianVault: the one tab Gatehouse opens notes in', () => {
     const { controls, vault } = working();
     await vault.show('Notes/a.md');
     expect(controls.tabs()).toStrictEqual([{ ...PERSONS_TAB, active: false }, { path: 'Notes/a.md', active: true }]);
-    expect(controls.calls().slice(-2)).toStrictEqual([call('openFile', 'Notes/a.md', '{"active":true}'), call('revealLeaf', null, 'markdown')]);
+    expect(controls.calls().slice(-3)).toStrictEqual([call('openFile', 'Notes/a.md', '{"active":true}'), call('getAbstractFileByPath', 'Notes/a.md'), call('revealLeaf', null, 'markdown')]);
   });
 
   it('show uses the tab that open made', async () => {

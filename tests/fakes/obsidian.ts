@@ -16,6 +16,9 @@ export type AppControls = {
   readonly activateTab: (path: string) => void;
   readonly activateSidebar: () => void;
   readonly moveToSidebar: (path: string) => void;
+  readonly navigateTab: (from: string, to: string) => void;
+  readonly emptyTab: (path: string) => void;
+  readonly refuseToShow: (path: string) => void;
   readonly closeTab: (path: string) => void;
   readonly tabs: () => readonly Tab[];
   readonly failProcess: (error: Error) => void;
@@ -58,6 +61,7 @@ type Store = {
   activeLeaf: WorkspaceLeaf | null;
   recentLeaf: WorkspaceLeaf | null;
   readonly sidebar: Set<WorkspaceLeaf>;
+  readonly unshowable: Set<string>;
   basePath: string;
   processFailure: Error | null;
   trashAnswer: TrashAnswer;
@@ -479,9 +483,16 @@ export class WorkspaceLeaf {
     if (store.recentLeaf === this) store.recentLeaf = null;
   }
 
+  getViewState(): { readonly type: string; readonly state: Record<string, unknown> } {
+    const path = pathShownIn(this);
+    return { type: this.view.getViewType(), state: path === null ? {} : { file: path } };
+  }
+
   async openFile(file: TFile, openState?: Record<string, unknown>): Promise<void> {
     const store = storeOfLeaf(this);
     record(store, 'openFile', file.path, JSON.stringify(openState ?? null));
+    await Promise.resolve();
+    if (store.unshowable.has(file.path)) return;
     const view = new MarkdownView(this);
     view.file = heldFile(store, file);
     this.view = view;
@@ -594,6 +605,7 @@ const createStore = (): Store => ({
   activeLeaf: null,
   recentLeaf: null,
   sidebar: new Set(),
+  unshowable: new Set(),
   basePath: DEFAULT_BASE_PATH,
   processFailure: null,
   trashAnswer: 'true',
@@ -692,6 +704,19 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
     const leaf = tabShowing(store, path);
     store.sidebar.add(leaf);
     if (store.recentLeaf === leaf) store.recentLeaf = null;
+  },
+  navigateTab: (from, to) => {
+    const leaf = tabShowing(store, from);
+    const view = new MarkdownView(leaf);
+    view.file = noteAt(store, to);
+    leaf.view = view;
+  },
+  emptyTab: (path) => {
+    const leaf = tabShowing(store, path);
+    leaf.view = new EmptyView(leaf);
+  },
+  refuseToShow: (path) => {
+    store.unshowable.add(path);
   },
   closeTab: (path) => tabShowing(store, path).detach(),
   tabs: () => store.leaves.filter((leaf) => !store.sidebar.has(leaf)).map((leaf) => ({ path: pathShownIn(leaf), active: leaf === store.activeLeaf })),

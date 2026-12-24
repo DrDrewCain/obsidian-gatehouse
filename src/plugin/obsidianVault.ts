@@ -1,5 +1,5 @@
 import { FileSystemAdapter, MarkdownView, TFile, TFolder, View, normalizePath } from 'obsidian';
-import type { App, TAbstractFile, WorkspaceLeaf } from 'obsidian';
+import type { App, OpenViewState, TAbstractFile, WorkspaceLeaf } from 'obsidian';
 import { READ_EXTENSIONS } from '../core/pathPolicy';
 import type { ModifyOutcome, NoteStat, RealPathPort, VaultPort } from '../core/ports';
 import { isRecord } from '../core/validate';
@@ -21,6 +21,7 @@ const NOT_CHANGED = 'The app did not change the note.';
 const NOT_ON_DISK = 'The vault is not kept on a local disk.';
 const NO_PROPERTIES = 'The properties of the note are not an object.';
 
+type KeptTab = { readonly tab: WorkspaceLeaf; shows: TAbstractFile | null; opening: number };
 type Place = { readonly path: string; readonly found: TAbstractFile | null };
 
 const isPresent = (segment: string): boolean => segment !== '';
@@ -119,19 +120,36 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     return tabs;
   };
 
-  let keptTab: WorkspaceLeaf | null = null;
+  const fileIn = (tab: WorkspaceLeaf): TAbstractFile | null => {
+    const path = tab.getViewState().state?.['file'];
+    return typeof path === 'string' ? app.vault.getAbstractFileByPath(path) : null;
+  };
 
-  const ownTab = (): WorkspaceLeaf => {
-    if (keptTab !== null && allTabs().includes(keptTab)) return keptTab;
-    keptTab = app.workspace.getLeaf('tab');
-    return keptTab;
+  let kept: KeptTab | null = null;
+
+  const isOurs = ({ tab, shows, opening }: KeptTab): boolean => allTabs().includes(tab) && (opening > 0 || fileIn(tab) === shows);
+
+  const ownTab = (): KeptTab => {
+    if (kept !== null && isOurs(kept)) return kept;
+    kept = { tab: app.workspace.getLeaf('tab'), shows: null, opening: 0 };
+    return kept;
+  };
+
+  const openIn = async (own: KeptTab, file: TFile, state: OpenViewState): Promise<void> => {
+    own.opening += 1;
+    try {
+      await own.tab.openFile(file, state);
+    } finally {
+      own.opening -= 1;
+      own.shows = fileIn(own.tab);
+    }
   };
 
   const isPersonIn = (tab: WorkspaceLeaf): boolean =>
     app.workspace.getActiveViewOfType(View)?.leaf === tab || app.workspace.getMostRecentLeaf() === tab;
 
-  const tabForAgent = (): WorkspaceLeaf => {
-    if (keptTab !== null && isPersonIn(keptTab)) keptTab = null;
+  const tabForAgent = (): KeptTab => {
+    if (kept !== null && isPersonIn(kept.tab)) kept = null;
     return ownTab();
   };
 
@@ -178,13 +196,13 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     open: async (path, heading) => {
       const file = noteAt(path);
       const place = heading === null ? {} : { eState: { subpath: `#${heading}` } };
-      await tabForAgent().openFile(file, { active: false, ...place });
+      await openIn(tabForAgent(), file, { active: false, ...place });
     },
     show: async (path) => {
       const file = noteAt(path);
-      const tab = ownTab();
-      await tab.openFile(file, { active: true });
-      await app.workspace.revealLeaf(tab);
+      const own = ownTab();
+      await openIn(own, file, { active: true });
+      await app.workspace.revealLeaf(own.tab);
     },
   };
 };
