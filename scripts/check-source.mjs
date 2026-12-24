@@ -56,10 +56,21 @@ const DYNAMIC_IMPORT = /\bimport\s*\(/;
 
 const dynamicImportProblems = (path, text) => (DYNAMIC_IMPORT.test(text) ? [`${path}: contains a dynamic import`] : []);
 
+const SOCKET_CALL_WITHOUT_PATH = /(?:\bcreateConnection|\.connect|\.listen)\s*\((?!\s*\{\s*path\b)/;
+
+const socketProblems = (path, text) =>
+  SOCKET_CALL_WITHOUT_PATH.test(text) ? [`${path}: gives a socket call something other than { path }`] : [];
+
+const LAUNCHER_HOME = join(SOURCE, 'launcher', '/');
+const TIMER_METHOD_CALL = /\.(?:unref|refresh|hasRef)\s*\(/;
+
+const timerProblems = (path, text) =>
+  !path.startsWith(LAUNCHER_HOME) && TIMER_METHOD_CALL.test(text) ? [`${path}: calls a timer method that Obsidian's timers do not have`] : [];
+
 export const sourceProblems = (path, text) => {
   const lowered = text.toLowerCase();
   const suppressions = SUPPRESSION_WORDS.filter((word) => lowered.includes(word)).map((word) => `${path}: contains ${word}`);
-  return [...suppressions, ...declareProblems(path, text), ...threeProblems(path, text), ...dynamicImportProblems(path, text)];
+  return [...suppressions, ...declareProblems(path, text), ...threeProblems(path, text), ...dynamicImportProblems(path, text), ...socketProblems(path, text), ...timerProblems(path, text)];
 };
 
 const main = async () => {

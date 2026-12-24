@@ -47,3 +47,28 @@ describe('a dynamic import in the source check', () => {
     expect(sourceProblems('src/plugin/main.ts', text)).toEqual([]);
   });
 });
+
+describe('a socket call in the source check', () => {
+  it.each(['createConnection(name);', 'server.listen(name);', 'socket.connect(name);', 'socket.connect ({ port });', 'server.listen();', 'server.listen({ pathname });'])(
+    'is refused without { path: %s',
+    (text) => {
+      expect(sourceProblems('src/transport/server.ts', text)).toEqual(['src/transport/server.ts: gives a socket call something other than { path }']);
+    },
+  );
+
+  it.each(['createConnection({ path: socketPath });', 'server.listen({ path });', 'socket.connect(\n  { path },\n);', 'disconnect(name);'])('allows %s', (text) => {
+    expect(sourceProblems('src/transport/server.ts', text)).toEqual([]);
+  });
+});
+
+describe('a timer method in the source check', () => {
+  it.each(['setTimeout(run, 1).unref();', 'timer.refresh();', 'timer.hasRef ();'])('is refused outside src/launcher/: %s', (text) => {
+    for (const path of ['src/transport/server.ts', 'src/launchers/main.ts']) {
+      expect(sourceProblems(path, text)).toEqual([`${path}: calls a timer method that Obsidian's timers do not have`]);
+    }
+  });
+
+  it.each(['setTimeout(run, 1).unref();', 'timer.refresh();', 'timer.hasRef();'])('is allowed inside src/launcher/: %s', (text) => {
+    expect(sourceProblems('src/launcher/main.ts', text)).toEqual([]);
+  });
+});
