@@ -6,7 +6,7 @@ import type { LessonDraft } from '../../src/core/lessons';
 import { isRecord } from '../../src/core/validate';
 import { LIMITS } from '../../src/shared/protocol';
 import { err, ok } from '../../src/shared/result';
-import { CLIENT, DEFAULT_POLICY, START, codeOf, createWorld, sessionOf } from './dispatcherWorld';
+import { CLIENT, DEFAULT_POLICY, START, codeOf, codeOfResult, createWorld, sessionOf } from './dispatcherWorld';
 import type { Options, World } from './dispatcherWorld';
 
 const NOTE = '# A\n\nalpha\n';
@@ -213,7 +213,7 @@ describe('lessons.mark', () => {
     expect(contentOf(world, PATH)).toBe(after);
     expect(handled.outcome).toEqual(ok({ path: PATH, changeId: handled.changeId, sha256: sha256Hex(after), helped: 1, wrong: 0, retired: false }));
     expect(world.dispatcher.changes(5)).toMatchObject([{ method: 'lessons.mark', path: PATH, client: 'reader' }]);
-    expect(codeOf(await world.handle('changes.undo', { id: handled.changeId }))).toBeNull();
+    expect(codeOf(await world.handle('changes.undo', { id: handled.changeId }, 'reader'))).toBeNull();
     expect(contentOf(world, PATH)).toBe(before);
   });
 
@@ -255,6 +255,61 @@ describe('lessons.mark', () => {
     const world = createWorld({ notes });
     expect(codeOf(await mark(world, 'reader', 'helped', change))).toBe(code);
     expect(world.vault.contents()).toEqual(notes);
+  });
+});
+
+describe('an undo inside the lessons folder', () => {
+  const PATH = 'Lessons/a.md';
+  const FIRST = { name: 'agent', session: '111111111111' };
+  const LATER = { name: 'agent', session: '222222222222' };
+  const FORGED = lesson().replace('helped: 0', 'helped: 9').replace('confirmed: false', 'confirmed: true');
+  const undo = async (world: World, change: Handled, asker = FIRST): Promise<string | null> => codeOf(await world.handle('changes.undo', { id: change.changeId }, asker));
+
+  it.each([
+    { name: 'as it is spelled', folder: 'Lessons' },
+    { name: 'in another case', folder: 'lessons' },
+  ])('is refused for a change of another method made before the folder was set, $name', async ({ folder }) => {
+    const world = createWorld({ notes: { [PATH]: FORGED }, lessonsFolder: 'Elsewhere' });
+    const replaced = await world.handle('notes.replace', { path: PATH, oldText: 'helped: 9\nwrong: 0\nconfirmed: true', newText: 'helped: 0\nwrong: 0\nconfirmed: false' }, FIRST);
+    expect(contentOf(world, PATH)).toBe(lesson());
+    world.state.lessonsFolder = folder;
+    expect(await undo(world, replaced)).toBe('FORBIDDEN_PATH');
+    expect(contentOf(world, PATH)).toBe(lesson());
+    expect(codeOfResult(await world.dispatcher.undoLatest())).toBeNull();
+    expect(contentOf(world, PATH)).toBe(FORGED);
+  });
+
+  it('is refused for a change reached through a link to the folder', async () => {
+    const world = createWorld({ notes: { 'Alias/a.md': FORGED }, files: ['/vault/Lessons/a.md'], links: { '/vault/Alias': '/vault/Lessons' }, lessonsFolder: null });
+    const replaced = await world.handle('notes.replace', { path: 'Alias/a.md', oldText: 'helped: 9', newText: 'helped: 0' }, FIRST);
+    world.state.lessonsFolder = 'Lessons';
+    expect(await undo(world, replaced)).toBe('FORBIDDEN_PATH');
+  });
+
+  it('is refused for the mark and the lesson of another session, whatever its name, and left to the person', async () => {
+    const world = createWorld({ notes: { [PATH]: lesson() } });
+    const marked = await world.handle('lessons.mark', { path: PATH, verdict: 'wrong' }, FIRST);
+    const remembered = await world.handle('lessons.remember', { title: 'New', statement: 'S' }, FIRST);
+    const before = world.vault.contents();
+    expect([await undo(world, marked, LATER), await undo(world, remembered, LATER)]).toEqual(['FORBIDDEN_PATH', 'FORBIDDEN_PATH']);
+    expect(world.vault.contents()).toEqual(before);
+    for (const { changeId } of [marked, remembered]) expect(codeOfResult(await world.dispatcher.undo(changeId ?? ''))).toBeNull();
+    expect(world.vault.contents()).toEqual({ [PATH]: lesson() });
+  });
+
+  it('takes back the mark and the lesson of the same session', async () => {
+    const world = createWorld({ notes: { [PATH]: lesson() } });
+    const marked = await world.handle('lessons.mark', { path: PATH, verdict: 'wrong' }, FIRST);
+    const remembered = await world.handle('lessons.remember', { title: 'New', statement: 'S' }, FIRST);
+    expect([await undo(world, marked), await undo(world, remembered)]).toEqual([null, null]);
+    expect(world.vault.contents()).toEqual({ [PATH]: lesson() });
+  });
+
+  it('is as before outside the folder, also for another session', async () => {
+    const world = createWorld({ notes: { 'Notes/a.md': NOTE } });
+    const appended = await world.handle('notes.append', { path: 'Notes/a.md', content: 'x' }, FIRST);
+    expect(await undo(world, appended, LATER)).toBeNull();
+    expect(contentOf(world, 'Notes/a.md')).toBe(NOTE);
   });
 });
 

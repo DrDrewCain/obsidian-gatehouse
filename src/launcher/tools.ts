@@ -222,7 +222,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: 'undo_change',
     title: 'Undo change',
-    description: 'Undo one change made through Gatehouse, by its id from list_changes. Needs level edit.',
+    description: 'Undo one change made through Gatehouse, by its id from list_changes; in the lessons folder, only what this session did with the lesson tools. Needs level edit.',
     inputSchema: objectOf(
       {
         id: {

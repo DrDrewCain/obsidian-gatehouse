@@ -552,10 +552,18 @@ const undoEntry = async (deps: DispatcherDeps, journal: Journal, entry: JournalE
   return answer(ok({ id: entry.id, path, restored: restored.value }));
 };
 
-const admitUndo = (deps: DispatcherDeps, journal: Journal, found: Result<JournalEntry, BridgeError>): Result<Work<UndoResult>, BridgeError> => {
+const isLessonChangeOf = ({ method, session }: JournalEntry, asker: Asker): boolean =>
+  (method === 'lessons.remember' || method === 'lessons.mark') && session === asker.session;
+
+const admitUndo = (
+  deps: DispatcherDeps,
+  journal: Journal,
+  found: Result<JournalEntry, BridgeError>,
+  policyFor: (entry: JournalEntry) => PathPolicyConfig,
+): Result<Work<UndoResult>, BridgeError> => {
   if (!found.ok) return found;
   const entry = found.value;
-  const path = checkPath(entry.path, 'write', deps.policy(), deps.fs);
+  const path = checkPath(entry.path, 'write', policyFor(entry), deps.fs);
   if (!path.ok) return path;
   return ok({ path: path.value, heading: null, run: () => undoEntry(deps, journal, entry, path.value) });
 };
@@ -606,8 +614,10 @@ const admitRequest = (context: Context, request: ParsedRequest): Result<Work<unk
       const { params } = request;
       return ok(unaddressed(() => listChanges(context, params.limit)));
     }
-    case 'changes.undo':
-      return admitUndo(context.deps, context.journal, findEntry(context.journal, request.params.id));
+    case 'changes.undo': {
+      const { deps, journal, asker } = context;
+      return admitUndo(deps, journal, findEntry(journal, request.params.id), (entry) => (isLessonChangeOf(entry, asker) ? deps.policy() : guardedPolicy(deps)));
+    }
     case 'lessons.recall': {
       const { params } = request;
       return admitLessons(context, (folder, policy) => ok(unaddressed(() => recallLessons(context, folder, policy, params))));
@@ -649,7 +659,7 @@ export const createDispatcher = (deps: DispatcherDeps): Dispatcher => {
   const person: Actor = { origin: 'person', client: PERSON };
 
   const undoAsPerson = (pick: () => Result<JournalEntry, BridgeError>): Promise<Result<UndoResult, BridgeError>> =>
-    inTurn(async () => (await settle(deps, person, 'changes.undo', () => admitUndo(deps, journal, pick()))).outcome);
+    inTurn(async () => (await settle(deps, person, 'changes.undo', () => admitUndo(deps, journal, pick(), deps.policy))).outcome);
 
   const handle = (asker: Asker, method: string, params: unknown): Promise<Handled> => {
     const agent: Actor = { origin: 'agent', client: asker.name };
