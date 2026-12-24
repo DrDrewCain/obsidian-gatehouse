@@ -5,6 +5,7 @@ export type Call = { readonly method: string; readonly path: string | null; read
 type TrashAnswer = 'true' | 'nothing' | 'false' | 'kept' | 'rejects';
 
 type Tab = { readonly path: string | null; readonly active: boolean };
+type Whereabouts = { readonly active: string | null; readonly shown: string | null };
 
 export type AppControls = {
   readonly addNote: (path: string, content: string, mtime?: number) => void;
@@ -21,6 +22,7 @@ export type AppControls = {
   readonly refuseToShow: (path: string) => void;
   readonly closeTab: (path: string) => void;
   readonly tabs: () => readonly Tab[];
+  readonly whereabouts: () => Whereabouts;
   readonly failProcess: (error: Error) => void;
   readonly answerTrash: (answer: TrashAnswer) => void;
   readonly useAdapterOtherThanDisk: () => void;
@@ -543,7 +545,13 @@ export class Workspace {
     if (newLeaf !== true && typeof newLeaf !== 'string' && activeLeaf !== null) return activeLeaf;
     const leaf = new WorkspaceLeaf(this.#store);
     this.#store.leaves.push(leaf);
+    if (newLeaf === 'tab' || newLeaf === true) activate(this.#store, leaf);
     return leaf;
+  }
+
+  setActiveLeaf(leaf: WorkspaceLeaf, params?: { readonly focus?: boolean }): void {
+    record(this.#store, 'setActiveLeaf', pathShownIn(leaf), JSON.stringify(params ?? null));
+    activate(this.#store, leaf);
   }
 
   getActiveFile(): TFile | null {
@@ -677,6 +685,8 @@ const showPath = (store: Store, path: string, typed: string | null): void => {
 
 const pathShownIn = (leaf: WorkspaceLeaf): string | null => (leaf.view instanceof MarkdownView ? (leaf.view.file?.path ?? null) : null);
 
+const nameOfLeaf = (leaf: WorkspaceLeaf | null): string | null => (leaf === null ? null : (pathShownIn(leaf) ?? leaf.view.getViewType()));
+
 const tabShowing = (store: Store, path: string): WorkspaceLeaf => {
   const leaf = store.leaves.find((candidate) => pathShownIn(candidate) === path);
   if (leaf === undefined) throw new Error('The stand-in has no tab that shows that path.');
@@ -725,6 +735,7 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   },
   closeTab: (path) => tabShowing(store, path).detach(),
   tabs: () => store.leaves.filter((leaf) => !store.sidebar.has(leaf)).map((leaf) => ({ path: pathShownIn(leaf), active: leaf === store.activeLeaf })),
+  whereabouts: () => ({ active: nameOfLeaf(store.activeLeaf), shown: nameOfLeaf(store.recentLeaf) }),
   failProcess: (error) => {
     store.processFailure = error;
   },
