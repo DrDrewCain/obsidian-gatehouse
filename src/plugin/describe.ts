@@ -88,6 +88,8 @@ const codeOf = (character: string): string => `<U+${(character.codePointAt(0) ??
 
 export const visible = (text: string): string => text.replace(HIDDEN_CHARACTERS, codeOf);
 
+export const quoted = (text: string): string => `“${text.replace(/[“”]/gu, codeOf)}”`;
+
 export const shownPath = (path: string): string => {
   const part = cutText(path, PATH_SHOWN);
   return part.length === path.length ? visible(path) : `${visible(part)}\u2026 and ${path.length - part.length} more`;
