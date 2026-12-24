@@ -14,6 +14,8 @@ import { CHANGE_ID_LENGTH, LEVELS, LIMITS } from '../shared/protocol';
 import type { BridgeError, Level, UndoResult } from '../shared/protocol';
 import type { Result } from '../shared/result';
 import { launcherPathFor, runtimeDirIn } from '../transport/runtimeDir';
+import { createAdoptCommands } from './adoptCommands';
+import { ADOPT_NAME, DROP_NAME } from './adoptText';
 import { followAdopted } from './adoptedEvents';
 import { BRAIN_VIEW_TYPE, BrainPane } from './brainPane';
 import { createBridge } from './bridge';
@@ -107,6 +109,7 @@ export default class GatehousePlugin extends Plugin {
     this.addCommand({ id: 'undo-last-agent-change', name: UNDO_NAME, callback: () => this.#undo(gate, undoLatest) });
     this.addCommand({ id: 'show-activity', name: SHOW_NAME, callback: () => this.#showActivity() });
     this.addCommand({ id: 'show-brain', name: SHOW_BRAIN_NAME, callback: () => this.#showBrain() });
+    this.#addAdoptCommands(gate);
     this.registerView(LIVE_VIEW_TYPE, (leaf) => this.#createLiveView(gate, leaf));
     this.registerView(BRAIN_VIEW_TYPE, (leaf) => this.#createBrainPane(gate, leaf));
     this.addSettingTab(this.#createSettingsTab(gate));
@@ -182,6 +185,18 @@ export default class GatehousePlugin extends Plugin {
     return gate;
   }
 
+  #addAdoptCommands({ adopted, lessonsFolderFrom }: Gate): void {
+    const { adopt, drop } = createAdoptCommands({
+      app: this.app,
+      adopted,
+      lessonsFolder: () => lessonsFolderFrom(this.#settings.lessonsFolder),
+      isOver: () => this.#unloaded,
+      notify: raiseNotice,
+    });
+    this.addCommand({ id: 'adopt-lesson', name: ADOPT_NAME, callback: adopt });
+    this.addCommand({ id: 'drop-lesson', name: DROP_NAME, callback: drop });
+  }
+
   #showMenu(gate: Gate, event: MouseEvent): void {
     const menu = new Menu();
     for (const level of LEVELS) {
@@ -228,6 +243,7 @@ export default class GatehousePlugin extends Plugin {
       setList: (list, entries) => this.#change(gate, { [list]: entries }),
       setLessonsFolder: (lessonsFolder) => this.#change(gate, { lessonsFolder }),
       acceptsLessonsFolder: (folder) => gate.lessonsFolderFrom(folder) !== null,
+      unadoptedLessons: gate.dispatcher.unadopted,
       listContext: () => ({ configDir: vault.configDir, folderPaths: vault.getAllFolders(false).map((folder) => folder.path) }),
       command: gate.bridge.launcherCommand,
       clientConfig: () => clientConfig(launcherPathFor(runtimeDirIn(homedir())), gate.vaultRoot),

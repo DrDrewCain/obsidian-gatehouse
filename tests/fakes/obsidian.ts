@@ -18,6 +18,7 @@ export type AppControls = {
   readonly failRead: (path: string) => void;
   readonly linkNotes: (from: string, to: string) => void;
   readonly raiseResolved: () => void;
+  readonly activate: (path: string | null) => void;
   readonly listeners: () => number;
   readonly content: (path: string) => string | undefined;
   readonly paths: () => readonly string[];
@@ -55,6 +56,7 @@ type Store = {
   readonly saved: unknown[];
   readonly unreadable: Set<string>;
   layoutReady: boolean;
+  activeFile: TFile | null;
   readonly layoutCallbacks: (() => unknown)[];
   readonly statusBarItems: StatusBarItem[];
   readonly commands: CommandEntry[];
@@ -500,6 +502,10 @@ export class Workspace {
     return leaf;
   }
 
+  getActiveFile(): TFile | null {
+    return this.#store.activeFile;
+  }
+
   onLayoutReady(callback: () => unknown): void {
     if (this.#store.layoutReady) callback();
     else this.#store.layoutCallbacks.push(callback);
@@ -557,6 +563,7 @@ const createStore = (): Store => ({
   saved: [],
   unreadable: new Set(),
   layoutReady: false,
+  activeFile: null,
   layoutCallbacks: [],
   statusBarItems: [],
   commands: [],
@@ -642,6 +649,9 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
     metadata.resolvedLinks[from] = { ...metadata.resolvedLinks[from], [to]: 1 };
   },
   raiseResolved: () => metadata.trigger('resolved'),
+  activate: (path) => {
+    store.activeFile = path === null ? null : noteAt(store, path);
+  },
   listeners: () => vault.listeners() + metadata.listeners(),
   content: (path) => store.contents.get(path),
   paths: () => [...store.entries.keys()].filter((path) => path !== ROOT_PATH).sort(),
@@ -702,8 +712,11 @@ const storeOfApp = (app: object): Store => {
 
 const raisedNotices: string[] = [];
 const shownMenus: Menu[] = [];
+const openedModals: Modal[] = [];
 
 export const takeNotices = (): readonly string[] => raisedNotices.splice(0);
+
+export const takeModals = (): readonly Modal[] => openedModals.splice(0);
 
 export const takeMenus = (): readonly Menu[] => shownMenus.splice(0);
 
@@ -713,6 +726,39 @@ export class Notice {
   constructor(message: string) {
     this.message = message;
     raisedNotices.push(message);
+  }
+}
+
+export class Modal {
+  app: App;
+  isOpen = false;
+  readonly titleEl: FakeElement;
+  readonly contentEl: FakeElement;
+
+  constructor(app: App) {
+    const doc = new FakeDocument();
+    this.app = app;
+    this.titleEl = doc.createElement('div');
+    this.contentEl = doc.createElement('div');
+  }
+
+  open(): void {
+    this.isOpen = true;
+    openedModals.push(this);
+    this.onOpen();
+  }
+
+  close(): void {
+    this.isOpen = false;
+    this.onClose();
+  }
+
+  onOpen(): void {
+    return undefined;
+  }
+
+  onClose(): void {
+    return undefined;
   }
 }
 

@@ -8,11 +8,12 @@ import type { BridgeClient } from '../../src/launcher/bridgeClient';
 import GatehousePlugin from '../../src/plugin/main';
 import { DEFAULT_SETTINGS } from '../../src/plugin/settings';
 import { LEVEL_SENTENCES, clientConfig } from '../../src/plugin/settingsText';
+import { LIMITS } from '../../src/shared/protocol';
 import type { Level } from '../../src/shared/protocol';
 import { descriptorPathFor, launcherPathFor, runtimeDirIn, socketPathFor, vaultKeyFor } from '../../src/transport/runtimeDir';
-import { controlsOf, settingNamed, takeMenus, takeNotices } from '../fakes/obsidian';
+import { controlsOf, settingNamed, takeMenus, takeModals, takeNotices } from '../fakes/obsidian';
 import type { FakeElement } from '../fakes/dom';
-import type { AppControls } from '../fakes/obsidian';
+import type { AppControls, Modal } from '../fakes/obsidian';
 import { sharedBrains } from './brainStandIn';
 import type { RecordedBrain } from './brainStandIn';
 
@@ -40,6 +41,7 @@ const cleanups: (() => Promise<void> | void)[] = [];
 beforeEach(() => {
   takeNotices();
   takeMenus();
+  takeModals();
   sharedBrains.brains.splice(0);
   sharedBrains.failWith(null);
 });
@@ -249,8 +251,133 @@ describe('the adopted lessons', () => {
   });
 });
 
+describe('the commands that adopt and drop a lesson', () => {
+  const ADOPT = 'Adopt this note as a lesson';
+  const DROP = 'Stop treating this note as a lesson';
+  const PATH = 'Lessons/a.md';
+  const LESSON = '---\ngatehouse: lesson\nlevel: 1\nhelped: 4\nconfirmed: true\n---\n# <b>T</b>\n\nAlpha.\n\n## Sources\n\n- [[Lessons/x]]\n';
+
+  const load = async (adoptedLessons: readonly string[] = [], active: string | null = PATH, settings: Record<string, unknown> = {}): Promise<World> => {
+    const world = makeWorld('off');
+    world.controls.storeData({ level: 'off', adoptedLessons, ...settings });
+    world.controls.addNote(PATH, LESSON);
+    world.controls.addNote('Lessons/plain.md', '# plain\n');
+    await world.plugin.onload();
+    world.controls.readyLayout();
+    world.controls.activate(active);
+    return world;
+  };
+
+  const dialog = async (world: World): Promise<Modal> => {
+    await runCommand(world, ADOPT);
+    const [modal, ...others] = takeModals();
+    if (modal === undefined || others.length > 0) throw new Error('not one dialog');
+    expect([modal.isOpen, world.controls.savedData()]).toEqual([true, []]);
+    return modal;
+  };
+
+  const choose = async (modal: Modal, text: string): Promise<void> => {
+    modal.contentEl.all('gatehouse-choice').find((button) => button.textContent === text)?.click();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  const saved = (world: World): readonly unknown[] => world.controls.savedData();
+
+  it('shows what agents would be given, as text, and adopts at Adopt alone', async () => {
+    const world = await load();
+    const modal = await dialog(world);
+    expect(modal.titleEl.textContent).toBe('Adopt this note as a lesson');
+    expect(modal.contentEl.all('gatehouse-note').map(({ textContent }) => textContent)).toEqual([
+      'Title: <b>T</b>',
+      'Level: 1',
+      'Helped 4, wrong 0',
+      'Written by: not stated',
+      'Sources: 1',
+      'Confirmed: yes',
+      'This note says you confirmed it. Adopting it means you do.',
+    ]);
+    expect(modal.contentEl.all('gatehouse-choice').map(({ textContent }) => textContent)).toEqual(['Adopt', 'Cancel']);
+    await choose(modal, 'Adopt');
+    expect([modal.isOpen, saved(world), takeNotices()]).toEqual([false, [{ ...STORED, adoptedLessons: [PATH] }], ['Gatehouse: Agents are now given this lesson.']]);
+  });
+
+  it('adopts nothing at Cancel, nor when the dialog is closed', async () => {
+    const world = await load();
+    const modal = await dialog(world);
+    await choose(modal, 'Cancel');
+    (await dialog(world)).close();
+    expect([modal.isOpen, saved(world), takeNotices()]).toEqual([false, [], []]);
+  });
+
+  it.each([
+    { name: 'no note is open', adopted: [], active: null, settings: {}, notice: 'Gatehouse: No note is open.' },
+    { name: 'the note is not in the folder', adopted: [], active: 'Notes/a.md', settings: {}, notice: 'Gatehouse: This note is not in the lessons folder.' },
+    { name: 'lessons are off', adopted: [], active: PATH, settings: { lessonsFolder: '' }, notice: 'Gatehouse: This note is not in the lessons folder.' },
+    { name: 'the note does not read as a lesson', adopted: [], active: 'Lessons/plain.md', settings: {}, notice: 'Gatehouse: This note does not read as a lesson.' },
+    { name: 'the note is adopted', adopted: [PATH], active: PATH, settings: {}, notice: 'Gatehouse: This note is already adopted as a lesson.' },
+  ])('says so and shows no dialog when $name', async ({ adopted, active, settings, notice }) => {
+    const world = await load(adopted, active, settings);
+    await runCommand(world, ADOPT);
+    expect([takeNotices(), takeModals(), saved(world)]).toEqual([[notice], [], []]);
+  });
+
+  it('adopts nothing when the set is full', async () => {
+    const world = await load(Array.from({ length: LIMITS.adoptedLessons }, (_entry, index) => `Lessons/${index}.md`));
+    await runCommand(world, ADOPT);
+    expect([takeNotices(), takeModals()]).toEqual([['Gatehouse: Too many lessons are adopted.'], []]);
+  });
+
+  it.each([
+    { name: 'was changed', change: ({ controls }: World) => controls.writeNote(PATH, LESSON.replace('Alpha', 'Beta')) },
+    { name: 'was renamed', change: ({ controls }: World) => controls.renameNote(PATH, 'Lessons/b.md') },
+    { name: 'was deleted', change: ({ controls }: World) => controls.removeNote(PATH) },
+  ])('adopts nothing when the note $name while the dialog was open', async ({ change }) => {
+    const world = await load();
+    const modal = await dialog(world);
+    change(world);
+    await choose(modal, 'Adopt');
+    expect([takeNotices(), saved(world)]).toEqual([['Gatehouse: The note has changed. Run the command again.'], []]);
+  });
+
+  it('adopts nothing once the plugin is unloaded', async () => {
+    const world = await load();
+    const modal = await dialog(world);
+    world.plugin.onunload();
+    await choose(modal, 'Adopt');
+    expect(saved(world)).toEqual([]);
+  });
+
+  it('drops the note that is open, with a notice either way', async () => {
+    const world = await load([PATH, 'Lessons/b.md']);
+    await runCommand(world, DROP);
+    await runCommand(world, DROP);
+    world.controls.activate(null);
+    await runCommand(world, DROP);
+    expect(saved(world)).toEqual([{ ...STORED, adoptedLessons: ['Lessons/b.md'] }]);
+    expect(takeNotices()).toEqual(['Gatehouse: Agents are no longer given this lesson.', 'Gatehouse: This note is not adopted as a lesson.', 'Gatehouse: No note is open.']);
+  });
+
+  it('shows in the settings how many notes are not adopted, once the folder is in force', async () => {
+    const world = await load();
+    const line = (tab: FakeElement): string => tab.all('gatehouse-unadopted').map(({ textContent }) => textContent).join('|');
+    const tab = openTab(world);
+    await vi.waitFor(() => expect(line(tab)).toContain('1 note in this folder is not adopted as a lesson'));
+    await enter(tab, 'Lessons folder', 'Notes');
+    expect(line(tab)).toBe('');
+    await enter(tab, 'Lessons folder', 'Lessons/');
+    await vi.waitFor(() => expect(line(tab)).toContain('1 note'));
+    await enter(tab, 'Lessons folder', 'Notes');
+    leave(tab, 'Lessons folder');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(line(tab)).toBe('');
+    await enter(tab, 'Lessons folder', 'Lessons');
+    leave(tab, 'Lessons folder');
+    await vi.waitFor(() => expect(line(tab)).toContain('1 note'));
+  });
+});
+
 describe('a change of the level', () => {
-  it('has the six commands', async () => {
+  it('has the eight commands', async () => {
     const world = await loadAndReady('off');
     expect(world.controls.commands().map(({ id, name }) => [id, name])).toEqual([
       ['turn-off', 'Turn off'],
@@ -259,6 +386,8 @@ describe('a change of the level', () => {
       ['undo-last-agent-change', 'Undo last agent change'],
       ['show-activity', 'Show activity'],
       ['show-brain', 'Show brain'],
+      ['adopt-lesson', 'Adopt this note as a lesson'],
+      ['drop-lesson', 'Stop treating this note as a lesson'],
     ]);
   });
 

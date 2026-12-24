@@ -2,6 +2,7 @@ import { PluginSettingTab, Setting } from 'obsidian';
 import type { App, Plugin, TextAreaComponent, TextComponent } from 'obsidian';
 import { LEVELS } from '../shared/protocol';
 import type { Level } from '../shared/protocol';
+import { unadoptedNotes } from './adoptText';
 import { visible } from './describe';
 import { parseFolder, parseList } from './settings';
 import type { GatehouseSettings, SettingsList } from './settings';
@@ -15,6 +16,7 @@ export type SettingsTabDeps = {
   readonly setList: (list: SettingsList, entries: readonly string[]) => Promise<void>;
   readonly setLessonsFolder: (folder: string) => Promise<void>;
   readonly acceptsLessonsFolder: (folder: string) => boolean;
+  readonly unadoptedLessons: () => Promise<number>;
   readonly listContext: () => ListContext;
   readonly command: () => string;
   readonly clientConfig: () => string;
@@ -157,12 +159,27 @@ export class GatehouseSettingsTab extends PluginSettingTab {
   #drawLessonsFolder(container: HTMLElement): void {
     const setting = new Setting(container).setName('Lessons folder').setDesc(LESSONS_SENTENCE);
     const region = append(container, 'div', 'gatehouse-notes gatehouse-lessons-notes');
-    const showNotes = (text: string): void =>
+    const unadopted = append(container, 'div', 'gatehouse-notes gatehouse-unadopted');
+    let asked = 0;
+    const showUnadopted = async (text: string): Promise<void> => {
+      asked += 1;
+      const turn = asked;
+      unadopted.replaceChildren();
+      if (parseFolder(text) !== this.#deps.settings().lessonsFolder) return;
+      const count = await this.#deps.unadoptedLessons();
+      if (turn === asked) drawNotes(unadopted, unadoptedNotes(count));
+    };
+    const showNotes = (text: string): void => {
       drawNotes(region, notesUnderLessonsFolder(text, this.#deps.acceptsLessonsFolder(parseFolder(text)), this.#deps.listContext().folderPaths));
+      showUnadopted(text).catch(() => undefined);
+    };
     const { lessonsFolder } = this.#deps.settings();
     setting.addText((field) => {
       field.setValue(lessonsFolder).onChange(showNotes);
-      this.#applyOnLeave(field, (text) => this.#deps.setLessonsFolder(parseFolder(text)));
+      this.#applyOnLeave(field, async (text) => {
+        await this.#deps.setLessonsFolder(parseFolder(text));
+        showNotes(text);
+      });
     });
     showNotes(lessonsFolder);
   }
