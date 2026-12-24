@@ -121,7 +121,7 @@ export default class GatehousePlugin extends Plugin {
       level,
       pluginVersion: GATEHOUSE_VERSION,
       newId: () => randomBytes(CHANGE_ID_BYTES).toString('hex'),
-      onEvent: fanOut<LiveEvent>([store.push]),
+      onEvent: fanOut<LiveEvent>([store.push]).send,
     });
     const item = this.addStatusBarItem();
     const showStatus = (): void => {
