@@ -58,6 +58,11 @@ export class FakeDocument {
 export class FakeElement extends EventTarget {
   readonly ownerDocument: FakeDocument;
   readonly tagName: string;
+  readonly style: Record<string, string> = {};
+  readonly clientWidth = 0;
+  readonly clientHeight = 0;
+  readonly offsetWidth = 0;
+  readonly offsetHeight = 0;
   readonly attributes = new Map<string, string>();
   className = '';
   disabled = false;

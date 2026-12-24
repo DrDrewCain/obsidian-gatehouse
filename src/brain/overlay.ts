@@ -21,17 +21,17 @@ const box = (style: Partial<CSSStyleDeclaration>): HTMLElement => {
   return element;
 };
 
-const createRow = ({ name, colour }: AgentFrame): Row => {
+const createRow = ({ name, colour }: AgentFrame, shownName: (name: string) => string): Row => {
   const root = box({ display: 'flex', alignItems: 'center', gap: '9px', opacity: '0' });
   const hue = agentHue(colour);
   const dot = box({ width: '8px', height: '8px', borderRadius: '50%', flex: 'none', background: hue, boxShadow: `0 0 10px ${hue}` });
   const text = box({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
-  text.textContent = name;
+  text.textContent = shownName(name);
   root.append(dot, text);
   return { root, opacity: '0' };
 };
 
-export const createOverlay = (host: HTMLElement): Overlay => {
+export const createOverlay = (host: HTMLElement, shownName: (name: string) => string): Overlay => {
   const legend = box({
     position: 'absolute', left: '22px', bottom: '20px', display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '40%',
     color: TEXT, font: `500 13px/1.3 ${FONT}`, pointerEvents: 'none',
@@ -48,7 +48,7 @@ export const createOverlay = (host: HTMLElement): Overlay => {
   const rowFor = (agent: AgentFrame): Row => {
     const kept = rows.get(agent.name);
     if (kept !== undefined) return kept;
-    const made = createRow(agent);
+    const made = createRow(agent, shownName);
     rows.set(agent.name, made);
     legend.append(made.root);
     return made;
@@ -86,7 +86,7 @@ export const createOverlay = (host: HTMLElement): Overlay => {
       return;
     }
     if (shown !== text) {
-      label.textContent = text;
+      label.textContent = shownName(text);
       label.style.opacity = '1';
       shown = text;
     }

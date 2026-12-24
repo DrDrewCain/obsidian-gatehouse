@@ -145,6 +145,7 @@ describe('the brain pane as it opens', () => {
 
   it('gives an agent the colour it has in the panel', async () => {
     const { options } = brainOf(await openPane());
+    expect(options.shownName(`Plan${String.fromCodePoint(0x200b)}`)).toBe('Plan<U+200B>');
     expect(['claude-code', 'codex', 'x'].map(options.colourOf)).toEqual(['claude-code', 'codex', 'x'].map(colourFor));
   });
 

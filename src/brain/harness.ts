@@ -38,6 +38,7 @@ const start = (host: HTMLElement, notice: HTMLElement): void => {
     host,
     graph: buildGraph(vault),
     colourOf,
+    shownName: (name) => name,
     onOpen: (id) => {
       measuring = false;
       say(id);

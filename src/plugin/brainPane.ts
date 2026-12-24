@@ -5,6 +5,7 @@ import { buildGraph } from '../brain/graph';
 import type { GraphInput } from '../brain/graph';
 import type { BrainView, BrainViewOptions } from '../brain/view';
 import type { LiveEvent } from '../core/events';
+import { visible } from './describe';
 import type { FanOut } from './fanOut';
 import { sameGraphInput } from './vaultGraph';
 import type { VaultSource } from './vaultSource';
@@ -131,6 +132,7 @@ const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) =
       host: content,
       graph: buildGraph(input),
       colourOf: deps.colourOf,
+      shownName: visible,
       onOpen: (path) => void deps.open(path),
       onFault: (message) => {
         if (!over) showFault(message);

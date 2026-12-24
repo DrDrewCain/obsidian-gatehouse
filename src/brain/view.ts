@@ -15,6 +15,7 @@ export type BrainViewOptions = {
   readonly host: HTMLElement;
   readonly graph: BrainGraph;
   readonly colourOf: (name: string) => number;
+  readonly shownName: (name: string) => string;
   readonly onOpen: (id: string) => void;
   readonly onFault: (message: string) => void;
 };
@@ -35,7 +36,7 @@ const FADE_IN_SECONDS = 1.6;
 
 const titleOf = (id: string): string => id.slice(id.lastIndexOf('/') + 1).replace(/\.md$/u, '');
 
-export const createBrainView = ({ host, graph, colourOf, onOpen, onFault }: BrainViewOptions): BrainView => {
+export const createBrainView = ({ host, graph, colourOf, shownName, onOpen, onFault }: BrainViewOptions): BrainView => {
   const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const canvas = document.createElement('canvas');
   Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%' });
@@ -60,7 +61,7 @@ export const createBrainView = ({ host, graph, colourOf, onOpen, onFault }: Brai
     },
     onFault,
   });
-  const overlay = createOverlay(host);
+  const overlay = createOverlay(host, shownName);
   const listening = new AbortController();
   let onScreen = true;
   let waiting: number | null = null;
