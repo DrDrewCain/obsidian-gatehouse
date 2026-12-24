@@ -725,6 +725,10 @@ export class PluginSettingTab {
   display(): void {
     return undefined;
   }
+
+  hide(): void {
+    this.containerEl.replaceChildren();
+  }
 }
 
 export class ValueComponent {
@@ -747,6 +751,10 @@ export class ValueComponent {
     return this;
   }
 
+  getValue(): string {
+    return this.value;
+  }
+
   onChange(callback: (value: string) => unknown): this {
     this.#changed = callback;
     return this;
@@ -755,6 +763,10 @@ export class ValueComponent {
   enter(value: string): unknown {
     this.value = value;
     return this.#changed(value);
+  }
+
+  leave(): void {
+    this.inputEl.dispatchEvent(new Event('blur'));
   }
 }
 
@@ -822,6 +834,10 @@ export class Setting {
 
   addTextArea(build: (component: ValueComponent) => unknown): this {
     return this.#addValue('textarea', build);
+  }
+
+  addText(build: (component: ValueComponent) => unknown): this {
+    return this.#addValue('input', build);
   }
 
   addButton(build: (component: ButtonComponent) => unknown): this {

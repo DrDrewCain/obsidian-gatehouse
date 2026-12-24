@@ -1,5 +1,5 @@
 import { PluginSettingTab, Setting } from 'obsidian';
-import type { App, Plugin } from 'obsidian';
+import type { App, Plugin, TextAreaComponent, TextComponent } from 'obsidian';
 import { LEVELS } from '../shared/protocol';
 import type { Level } from '../shared/protocol';
 import { visible } from './describe';
@@ -20,6 +20,7 @@ export type SettingsTabDeps = {
   readonly showActivity: () => Promise<void>;
 };
 
+type Leave = () => Promise<void>;
 type ListBox = { readonly list: SettingsList; readonly name: string; readonly description: string };
 
 const LIST_BOXES: readonly ListBox[] = [
@@ -51,6 +52,7 @@ const drawNotes = (region: HTMLElement, notes: readonly ListNote[]): void => {
 
 export class GatehouseSettingsTab extends PluginSettingTab {
   readonly #deps: SettingsTabDeps;
+  #leaves: readonly Leave[] = [];
 
   constructor(app: App, plugin: Plugin, deps: SettingsTabDeps) {
     super(app, plugin);
@@ -58,6 +60,7 @@ export class GatehouseSettingsTab extends PluginSettingTab {
   }
 
   override display(): void {
+    this.#leaveAll();
     const { containerEl } = this;
     containerEl.replaceChildren();
     this.#drawLevel(containerEl);
@@ -70,6 +73,31 @@ export class GatehouseSettingsTab extends PluginSettingTab {
       .setName('Live panel')
       .setDesc('Shows who is connected and what each agent does.')
       .addButton((button) => button.setButtonText('Show activity').onClick(() => this.#deps.showActivity()));
+  }
+
+  override hide(): void {
+    this.#leaveAll();
+    super.hide();
+  }
+
+  #leaveAll(): void {
+    const leaves = this.#leaves;
+    this.#leaves = [];
+    for (const leave of leaves) void leave();
+  }
+
+  #applyOnLeave(field: TextComponent | TextAreaComponent, apply: (text: string) => Promise<void>): void {
+    let applied = field.getValue();
+    const leave: Leave = async () => {
+      const text = field.getValue();
+      if (text === applied) return;
+      applied = text;
+      await apply(text);
+    };
+    this.#leaves = [...this.#leaves, leave];
+    field.inputEl.addEventListener('blur', () => {
+      void leave();
+    });
   }
 
   #drawLevel(container: HTMLElement): void {
@@ -92,15 +120,13 @@ export class GatehouseSettingsTab extends PluginSettingTab {
   #drawList(container: HTMLElement, { list, name, description }: ListBox): void {
     const setting = new Setting(container).setName(name).setDesc(description);
     const region = append(container, 'div', 'gatehouse-notes');
-    const showNotes = (): void => drawNotes(region, notesUnder(list, this.#deps.settings()[list], this.#deps.listContext()));
-    setting.addTextArea((area) =>
-      area.setValue(this.#deps.settings()[list].join('\n')).onChange(async (text) => {
-        const saved = this.#deps.setList(list, parseList(text));
-        showNotes();
-        await saved;
-      }),
-    );
-    showNotes();
+    const showNotes = (entries: readonly string[]): void => drawNotes(region, notesUnder(list, entries, this.#deps.listContext()));
+    const entries = this.#deps.settings()[list];
+    setting.addTextArea((area) => {
+      area.setValue(entries.join('\n')).onChange((text) => showNotes(parseList(text)));
+      this.#applyOnLeave(area, (text) => this.#deps.setList(list, parseList(text)));
+    });
+    showNotes(entries);
   }
 
   #drawCopyable(container: HTMLElement, name: string, description: string, text: string): void {

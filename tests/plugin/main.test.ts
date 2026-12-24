@@ -281,6 +281,10 @@ describe('the settings tab', () => {
     return Promise.resolve(component.enter(value)).then(() => undefined);
   };
 
+  const leave = (tab: FakeElement, name: string): void => {
+    settingNamed(tab, name).value?.leave();
+  };
+
   const press = async (tab: FakeElement, name: string): Promise<void> => {
     await settingNamed(tab, name).button?.press();
   };
@@ -317,17 +321,52 @@ describe('the settings tab', () => {
     expect(lists.every((setting) => setting.description.includes('One entry per line.'))).toBe(true);
   });
 
-  it('protects a path from the moment it is entered and saves the list', async () => {
-    const world = await loadAndReady('read');
+  const FORBIDDEN = { ok: false, error: { error: { code: 'FORBIDDEN_PATH' } } };
+
+  it('protects a path once the person leaves the box, and saves the list then', async () => {
+    const world = await loadAndReady('edit');
     await running(world);
     const client = clientOf(world);
     const edit = { path: 'Notes/a.md', content: 'x' };
     const tab = openTab(world);
-    await enter(tab, 'Level', 'edit');
-    expect(await client.call('notes.append', edit)).toMatchObject({ ok: true });
     await enter(tab, 'Protected paths', ' Notes \n\n');
-    expect(await client.call('notes.append', edit)).toMatchObject({ ok: false, error: { error: { code: 'FORBIDDEN_PATH' } } });
-    expect(world.controls.savedData().at(-1)).toEqual({ ...DEFAULT_SETTINGS, level: 'edit', protectedPaths: ['Notes'] });
+    expect(await client.call('notes.append', edit)).toMatchObject({ ok: true });
+    expect(world.controls.savedData()).toEqual([]);
+    leave(tab, 'Protected paths');
+    expect(await client.call('notes.append', edit)).toMatchObject(FORBIDDEN);
+    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...DEFAULT_SETTINGS, level: 'edit', protectedPaths: ['Notes'] }]));
+  });
+
+  it('keeps a protected path protected while it is retyped', async () => {
+    const world = makeWorld('edit');
+    world.controls.storeData({ level: 'edit', protectedPaths: ['Notes'] });
+    await world.plugin.onload();
+    world.controls.readyLayout();
+    await running(world);
+    const client = clientOf(world);
+    const tab = openTab(world);
+    for (const typed of ['Note', '', 'Notes/a']) {
+      await enter(tab, 'Protected paths', typed);
+      expect(await client.call('notes.append', { path: 'Notes/a.md', content: 'x' })).toMatchObject(FORBIDDEN);
+    }
+    expect(world.controls.savedData()).toEqual([]);
+  });
+
+  it.each(['Protected file names', 'Protected paths', 'Linked folders agents may read'])('saves nothing when the person leaves %s as it was', async (name) => {
+    const world = await loadAndReady('off');
+    const tab = openTab(world);
+    leave(tab, name);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(world.controls.savedData()).toEqual([]);
+  });
+
+  it('applies what was typed when the tab is hidden with the person still in the box', async () => {
+    const world = await loadAndReady('off');
+    const tab = openTab(world);
+    await enter(tab, 'Protected paths', 'Private');
+    world.controls.settingTabs()[0]?.hide();
+    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...DEFAULT_SETTINGS, protectedPaths: ['Private'] }]));
+    expect(tab.children).toEqual([]);
   });
 
   it('shows the notes under a list as it is typed, as plain text', async () => {
