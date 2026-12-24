@@ -37,6 +37,13 @@ describe('what the dialog says a note would give to agents', () => {
   });
 });
 
+describe('characters of no width in the dialog', () => {
+  it('show as codes in the title and in the writer', () => {
+    const lines = adoptionLines({ ...LESSON, title: 'Retry\u200bonce', by: 'claude\u2060code' });
+    expect([lines[0], lines[3]]).toEqual(['Title: Retry<U+200B>once', 'Written by: claude<U+2060>code']);
+  });
+});
+
 describe('the line about notes that are not adopted', () => {
   it.each([
     { count: 0, texts: [] },
