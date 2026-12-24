@@ -38,6 +38,10 @@ const TOOL_NAMES = [
   'set_property',
   'list_changes',
   'undo_change',
+  'recall_lessons',
+  'remember_lesson',
+  'mark_lesson',
+  'review_lessons',
 ];
 
 type Note = Readonly<Record<string, string>>;
@@ -211,13 +215,13 @@ const launcherTransport = (made: World, args: readonly string[], env: Readonly<R
   return { transport, stderr, stderrEnded: () => ended.until(() => isEnded, 'the end of standard error') };
 };
 
-const launch = async (made: World, args: readonly string[] = [], env: Readonly<Record<string, string>> = {}): Promise<Launched> => {
+const launch = async (made: World, args: readonly string[] = [], env: Readonly<Record<string, string>> = {}, name = 'e2e-probe'): Promise<Launched> => {
   const { transport, stderr, stderrEnded } = launcherTransport(made, args, env);
-  const client = new Client({ name: 'e2e-probe', version: '1.0.0' });
+  const client = new Client({ name, version: '1.0.0' });
   cleanups.push(() => client.close());
   await within(client.connect(transport), WAIT_MS, 'the launcher to connect');
-  const call = async (name: string, toolArguments: Record<string, unknown>): Promise<Reply> => {
-    const result = await within(client.callTool({ name, arguments: toolArguments }), WAIT_MS, `the result of ${name}`);
+  const call = async (tool: string, toolArguments: Record<string, unknown>): Promise<Reply> => {
+    const result = await within(client.callTool({ name: tool, arguments: toolArguments }), WAIT_MS, `the result of ${tool}`);
     made.observed.push(JSON.stringify(result));
     return { isError: isRecord(result) && result['isError'] === true, texts: textsOf(result) };
   };
@@ -253,7 +257,7 @@ const holdSeat = (made: World, token: string, name: string): Promise<Socket> =>
 const firstText = (reply: Reply): string => reply.texts[0] ?? '';
 
 describe('the built launcher with a bridge', () => {
-  it('lists the twelve tools', async () => {
+  it('lists the sixteen tools', async () => {
     const made = makeWorld();
     await startBridge(made);
     const launched = await launch(made, fakeVaultArgs(made));
@@ -366,6 +370,26 @@ describe('the built launcher with a bridge', () => {
     const reply = await last.call('read_note', { path: 'a.md' });
     expect(reply.isError).toBe(false);
     expect(reply.texts[1]).toBe(NOTE);
+  });
+
+  it('remembers a lesson, recalls it, takes the mark of a second client and recalls its counts', async () => {
+    const made = makeWorld();
+    await startBridge(made);
+    const writer = await launch(made, fakeVaultArgs(made), {}, 'writer');
+    const reader = await launch(made, fakeVaultArgs(made), {}, 'reader');
+    const remembered = await writer.call('remember_lesson', { title: 'Retry once', statement: 'A flaky call works the second time.', evidence: 'Seen twice.' });
+    expect(JSON.parse(firstText(remembered))).toMatchObject({ path: 'Lessons/Retry once.md', level: 0 });
+    const recalled = await reader.call('recall_lessons', { query: 'flaky' });
+    expect(JSON.parse(firstText(recalled))).toMatchObject({ lessons: [{ path: 'Lessons/Retry once.md', by: 'writer', helped: 0, score: 0.25 }], truncated: false });
+    const own = await writer.call('mark_lesson', { path: 'Lessons/Retry once.md', verdict: 'helped' });
+    expect(firstText(own).startsWith('CONFLICT')).toBe(true);
+    const marked = await reader.call('mark_lesson', { path: 'Lessons/Retry once.md', verdict: 'helped', note: 'Saved an hour.' });
+    expect(JSON.parse(firstText(marked))).toMatchObject({ helped: 1, wrong: 0, retired: false });
+    const again = await writer.call('recall_lessons', { query: 'flaky' });
+    expect(JSON.parse(firstText(again))).toMatchObject({ lessons: [{ helped: 1, wrong: 0, score: 0.333 }] });
+    const forged = await reader.call('set_property', { path: 'Lessons/Retry once.md', key: 'confirmed', value: true });
+    expect(firstText(forged).startsWith('FORBIDDEN_PATH')).toBe(true);
+    expect(JSON.parse(firstText(await reader.call('review_lessons', {})))).toEqual({ groups: [], nextLevel: 1, truncated: false });
   });
 
   it('writes nothing to standard error while it works', async () => {

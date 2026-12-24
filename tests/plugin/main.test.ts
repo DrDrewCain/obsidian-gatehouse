@@ -381,6 +381,21 @@ describe('the settings tab', () => {
     expect(await create('Learned/a.md')).toMatchObject({ ok: true });
   });
 
+  it('keeps a lesson in the folder of the settings, and switches lessons off when the field is left empty', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    const client = clientOf(world);
+    const path = 'Lessons/Retry once.md';
+    expect(await client.call('lessons.remember', { title: 'Retry once', statement: 'A flaky call works later.' })).toMatchObject({ ok: true, value: { path, level: 0 } });
+    expect(await client.call('lessons.mark', { path, verdict: 'wrong' })).toMatchObject({ ok: true, value: { helped: 0, wrong: 1 } });
+    expect(await client.call('lessons.recall', { query: 'flaky' })).toMatchObject({ ok: true, value: { lessons: [{ path, by: 'probe', wrong: 1 }] } });
+    expect(world.controls.content(path)).toContain('wrong: 1\nconfirmed: false\n');
+    const tab = openTab(world);
+    await enter(tab, 'Lessons folder', ' ');
+    leave(tab, 'Lessons folder');
+    expect(await client.call('lessons.recall', { query: 'flaky' })).toMatchObject({ ok: false, error: { error: { code: 'NOT_FOUND', message: 'Lessons are switched off.' } } });
+  });
+
   it.each(['Protected file names', 'Protected paths', 'Linked folders agents may read', 'Lessons folder'])('saves nothing when the person leaves %s as it was', async (name) => {
     const world = await loadAndReady('off');
     const tab = openTab(world);

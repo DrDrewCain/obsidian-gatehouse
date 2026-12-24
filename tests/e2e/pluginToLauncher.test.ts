@@ -14,7 +14,7 @@ import { createFakeVault } from '../core/fakeVault';
 const VAULT_FOLDER = `a b $HOME "c" \`echo d\` 'e'`;
 const VAULT_NAME = 'Pasted vault';
 const COMMAND_START = 'claude mcp add gatehouse -- ';
-const TOOL_COUNT = 12;
+const TOOL_COUNT = 16;
 
 const cleanups: (() => Promise<void> | void)[] = [];
 

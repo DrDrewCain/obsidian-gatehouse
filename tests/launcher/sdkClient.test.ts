@@ -18,6 +18,10 @@ const TOOL_NAMES = [
   'set_property',
   'list_changes',
   'undo_change',
+  'recall_lessons',
+  'remember_lesson',
+  'mark_lesson',
+  'review_lessons',
 ];
 const LAUNCHER_PATH = 'dist/launcher.js';
 const MAX_CLOSE_MS = 1000;
@@ -61,7 +65,7 @@ describe('launcher with the official SDK client', () => {
     return { client, transport };
   };
 
-  it('connects, lists the twelve tools and reports the bridge as unavailable', async () => {
+  it('connects, lists the sixteen tools and reports the bridge as unavailable', async () => {
     const { client, transport } = startClient();
     await client.connect(transport);
 
