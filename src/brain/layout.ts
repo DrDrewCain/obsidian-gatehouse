@@ -1,8 +1,10 @@
+import type { StageChange } from './change';
 import type { BrainGraph } from './graph';
 
 export type Layout = {
   readonly positions: Float64Array;
   readonly step: () => void;
+  readonly rebase: (change: StageChange) => void;
   readonly settled: () => boolean;
   readonly pairs: () => number;
   readonly radius: () => number;
@@ -13,6 +15,7 @@ const TOTAL_STEPS = 420;
 const COOLING_FROM = 190;
 const WAKING_STEPS = 70;
 const START_RADIUS = 0.6;
+const BESIDE = SPACING * 0.35;
 
 const TRAP = 0.02;
 const USUAL_SCALE = 95;
@@ -55,13 +58,52 @@ const smooth = (value: number): number => {
   return held * held * (3 - 2 * held);
 };
 
+const placeByHash = (positions: Float64Array, index: number, id: string, reach: number): void => {
+  const key = id.normalize('NFC');
+  positions[index * 3] = (unitFrom(key, 0x811c9dc5) * 2 - 1) * reach;
+  positions[index * 3 + 1] = (unitFrom(key, 0x1b873593) * 2 - 1) * reach;
+  positions[index * 3 + 2] = (unitFrom(key, 0x5bd1e995) * 2 - 1) * reach;
+};
+
 const startingPositions = (graph: BrainGraph): Float64Array => {
   const positions = new Float64Array(graph.nodes.length * 3);
-  for (const [index, { id }] of graph.nodes.entries()) {
-    const key = id.normalize('NFC');
-    positions[index * 3] = (unitFrom(key, 0x811c9dc5) * 2 - 1) * START_RADIUS;
-    positions[index * 3 + 1] = (unitFrom(key, 0x1b873593) * 2 - 1) * START_RADIUS;
-    positions[index * 3 + 2] = (unitFrom(key, 0x5bd1e995) * 2 - 1) * START_RADIUS;
+  for (const [index, { id }] of graph.nodes.entries()) placeByHash(positions, index, id, START_RADIUS);
+  return positions;
+};
+
+const placeBeside = (graph: BrainGraph, positions: Float64Array, placed: Uint8Array, index: number): void => {
+  const { start, node } = graph.adjacency;
+  const middle = [0, 0, 0];
+  let near = 0;
+  for (let slot = start[index] ?? 0; slot < (start[index + 1] ?? 0); slot += 1) {
+    const other = node[slot] ?? 0;
+    if (placed[other] === 0) continue;
+    near += 1;
+    for (let axis = 0; axis < 3; axis += 1) middle[axis] = (middle[axis] ?? 0) + (positions[other * 3 + axis] ?? 0);
+  }
+  placeByHash(positions, index, graph.nodes[index]?.id ?? '', BESIDE);
+  for (let axis = 0; axis < 3; axis += 1) positions[index * 3 + axis] = (positions[index * 3 + axis] ?? 0) + (middle[axis] ?? 0) / near;
+};
+
+const carriedPositions = ({ graph, carry }: StageChange, before: Float64Array): Float64Array => {
+  const positions = startingPositions(graph);
+  const placed = new Uint8Array(carry.length);
+  const reached: number[] = [];
+  for (const [index, from] of carry.entries()) {
+    if (from < 0) continue;
+    positions.set(before.subarray(from * 3, from * 3 + 3), index * 3);
+    placed[index] = 1;
+    reached.push(index);
+  }
+  const { start, node } = graph.adjacency;
+  for (const from of reached) {
+    for (let slot = start[from] ?? 0; slot < (start[from + 1] ?? 0); slot += 1) {
+      const next = node[slot] ?? 0;
+      if (placed[next] === 1) continue;
+      placeBeside(graph, positions, placed, next);
+      placed[next] = 1;
+      reached.push(next);
+    }
   }
   return positions;
 };
@@ -262,45 +304,119 @@ const createOctree = (positions: Float64Array, mass: Float64Array): Octree => {
   return { build, push };
 };
 
-export const createLayout = (graph: BrainGraph): Layout => {
+type Phase = 'opening' | 'arriving' | 'settled';
+type Hold = 'free' | 'rising' | 'held';
+
+type Field = {
+  readonly graph: BrainGraph;
+  readonly living: number;
+  readonly count: number;
+  readonly positions: Float64Array;
+  readonly velocity: Float64Array;
+  readonly crowding: Float64Array;
+  readonly mass: Float64Array;
+  readonly anchor: Float64Array;
+  readonly isLesson: Uint8Array;
+  readonly storey: Float64Array;
+  readonly holds: readonly Hold[];
+  readonly free: readonly number[];
+  readonly springs: readonly (Spring & { readonly source: number; readonly target: number })[];
+  readonly tree: Octree;
+};
+
+type Frame = { readonly scale: number; readonly lobes: ReadonlyMap<string, Lobe> };
+
+const frameFor = (graph: BrainGraph): Frame => {
+  const count = Math.max(1, graph.nodes.length);
+  const scale = SPACING * Math.sqrt(Math.sqrt(count)) * Math.sqrt(Math.sqrt(Math.sqrt(count)));
+  return { scale, lobes: lobesOf(graph, scale * 0.41) };
+};
+
+const storeyHeightOf = ({ scale }: Frame): number => scale * 0.17;
+
+const carriedTriples = (values: Float64Array, carry: Int32Array): Float64Array => {
+  const kept = new Float64Array(carry.length * 3);
+  for (const [index, from] of carry.entries()) {
+    if (from >= 0) kept.set(values.subarray(from * 3, from * 3 + 3), index * 3);
+  }
+  return kept;
+};
+
+type FieldInput = {
+  readonly graph: BrainGraph;
+  readonly living: number;
+  readonly frame: Frame;
+  readonly positions: Float64Array;
+  readonly velocity: Float64Array;
+  readonly crowding: Float64Array;
+  readonly holds: readonly Hold[];
+};
+
+const createField = ({ graph, living, frame, positions, velocity, crowding, holds }: FieldInput): Field => {
   const count = graph.nodes.length;
-  const positions = startingPositions(graph);
-  const velocity = new Float64Array(count * 3);
-  const crowding = new Float64Array(count * 3);
-  const turns = Math.max(1, Math.ceil(count / PUSHED_PER_STEP));
   const mass = new Float64Array(count);
   const anchor = new Float64Array(count * 3);
   const isLesson = new Uint8Array(count);
   const storey = new Float64Array(count);
-  const scale = SPACING * Math.sqrt(Math.sqrt(Math.max(1, count))) * Math.sqrt(Math.sqrt(Math.sqrt(Math.max(1, count))));
-  const spread = Math.min(1, (USUAL_SCALE * USUAL_SCALE) / (scale * scale));
-  const lobes = lobesOf(graph, scale * 0.41);
-  const storeyHeight = scale * 0.17;
+  const storeyHeight = storeyHeightOf(frame);
   for (const [index, node] of graph.nodes.entries()) {
-    const lobe = lobes.get(node.group);
     const lesson = node.kind === 'lesson';
+    const lobe = lesson ? undefined : frame.lobes.get(node.group);
     isLesson[index] = lesson ? 1 : 0;
     mass[index] = lesson ? LESSON_MASS : 1;
     storey[index] = storeyHeight * (node.level + 1 + (unitFrom(node.id, 0x27d4eb2f) - 0.5) * 0.2);
-    anchor[index * 3] = lesson ? 0 : lobe?.x ?? 0;
-    anchor[index * 3 + 1] = lesson ? 0 : lobe?.y ?? 0;
-    anchor[index * 3 + 2] = lesson ? 0 : lobe?.z ?? 0;
+    anchor[index * 3] = lobe?.x ?? 0;
+    anchor[index * 3 + 1] = lobe?.y ?? 0;
+    anchor[index * 3 + 2] = lobe?.z ?? 0;
   }
-  const springs = graph.links.map(({ source, target }) => ({ source, target, ...springFor(graph, source, target) }));
-  const tree = createOctree(positions, mass);
+  const springs = graph.links.flatMap(({ source, target }) =>
+    source >= living || target >= living || (holds[source] !== 'free' && holds[target] !== 'free') ? [] : [{ source, target, ...springFor(graph, source, target) }]);
+  const free = holds.flatMap((hold, index) => (hold === 'free' ? [index] : []));
+  return { graph, living, count, positions, velocity, crowding, mass, anchor, isLesson, storey, holds, free, springs, tree: createOctree(positions, mass) };
+};
+
+export const createLayout = (opening: BrainGraph): Layout => {
+  let frame = frameFor(opening);
+  let phase: Phase = 'opening';
   let steps = 0;
   let pairs = 0;
   let extent = START_RADIUS;
+  let ceiling: number | null = null;
+  let late: Uint8Array = new Uint8Array(opening.nodes.length);
+  let field = createField({
+    graph: opening,
+    living: opening.nodes.length,
+    frame,
+    positions: startingPositions(opening),
+    velocity: new Float64Array(opening.nodes.length * 3),
+    crowding: new Float64Array(opening.nodes.length * 3),
+    holds: opening.nodes.map(() => 'free'),
+  });
 
-  const topOfNotes = (): number => {
-    let top = 0;
-    for (let index = 0; index < count; index += 1) {
-      if (isLesson[index] === 0) top = Math.max(top, positions[index * 3 + 1] ?? 0);
+  const topOfNotes = (onlyHeld: boolean): number | null => {
+    const { living, isLesson, positions, holds } = field;
+    let top: number | null = null;
+    for (let index = 0; index < living; index += 1) {
+      if (isLesson[index] === 1 || (onlyHeld && holds[index] !== 'held')) continue;
+      top = Math.max(top ?? 0, positions[index * 3 + 1] ?? 0);
     }
     return top;
   };
 
+  const measure = (): void => {
+    const { positions } = field;
+    let furthest = 0;
+    for (let slot = 0; slot < positions.length; slot += 3) {
+      const x = positions[slot] ?? 0;
+      const y = positions[slot + 1] ?? 0;
+      const z = positions[slot + 2] ?? 0;
+      furthest = Math.max(furthest, x * x + y * y + z * z);
+    }
+    extent = Math.sqrt(furthest);
+  };
+
   const pullSprings = (heat: number): void => {
+    const { graph, springs, positions, velocity, isLesson } = field;
     for (const { source, target, strength, length } of springs) {
       const awayX = (positions[target * 3] ?? 0) - (positions[source * 3] ?? 0);
       const awayY = (positions[target * 3 + 1] ?? 0) - (positions[source * 3 + 1] ?? 0);
@@ -322,6 +438,9 @@ export const createLayout = (graph: BrainGraph): Layout => {
   };
 
   const pullHome = (index: number, heat: number): void => {
+    const { positions, velocity, anchor, isLesson } = field;
+    const { scale } = frame;
+    const spread = Math.min(1, (USUAL_SCALE * USUAL_SCALE) / (scale * scale));
     const pull = TRAP * spread * heat * (isLesson[index] === 1 ? LESSON_TRAP : 1);
     velocity[index * 3] = (velocity[index * 3] ?? 0) + ((anchor[index * 3] ?? 0) - (positions[index * 3] ?? 0)) * pull;
     velocity[index * 3 + 1] =
@@ -330,56 +449,126 @@ export const createLayout = (graph: BrainGraph): Layout => {
   };
 
   const canopyHeight = (index: number, top: number): number => {
+    const { positions, storey } = field;
+    const { scale } = frame;
     const x = positions[index * 3] ?? 0;
     const z = positions[index * 3 + 2] ?? 0;
     const outward = (x * x + z * z) / (scale * scale);
-    return top + (storey[index] ?? 0) - storeyHeight * 0.4 * (outward / (1 + outward));
+    return top + (storey[index] ?? 0) - storeyHeightOf(frame) * 0.4 * (outward / (1 + outward));
+  };
+
+  const heightWanted = (index: number, top: number): number | null => {
+    if (field.isLesson[index] === 1) return canopyHeight(index, top);
+    if (ceiling === null || (field.positions[index * 3 + 1] ?? 0) <= ceiling) return null;
+    return ceiling;
+  };
+
+  const moveNode = (index: number, top: number, limit: number, heat: number): void => {
+    const { positions, velocity, holds } = field;
+    const aside = holds[index] === 'free' ? 1 : 0;
+    const wanted = heightWanted(index, top);
+    const x = (velocity[index * 3] ?? 0) * aside;
+    const y = wanted === null ? velocity[index * 3 + 1] ?? 0 : 0;
+    const z = (velocity[index * 3 + 2] ?? 0) * aside;
+    const kept = limit / Math.sqrt(limit * limit + x * x + y * y + z * z);
+    const climb = wanted === null ? 0 : (wanted - (positions[index * 3 + 1] ?? 0)) * CANOPY_PULL * heat;
+    positions[index * 3] = (positions[index * 3] ?? 0) + x * kept;
+    positions[index * 3 + 1] = (positions[index * 3 + 1] ?? 0) + y * kept + (climb * limit) / Math.sqrt(limit * limit + climb * climb);
+    positions[index * 3 + 2] = (positions[index * 3 + 2] ?? 0) + z * kept;
+    velocity[index * 3] = x * kept * FRICTION;
+    velocity[index * 3 + 1] = y * kept * FRICTION;
+    velocity[index * 3 + 2] = z * kept * FRICTION;
   };
 
   const moveNodes = (limit: number, heat: number): void => {
-    const top = topOfNotes();
-    let furthest = 0;
+    const { count, velocity, holds } = field;
+    const top = ceiling ?? topOfNotes(false) ?? 0;
     for (let index = 0; index < count; index += 1) {
-      const x = velocity[index * 3] ?? 0;
-      const lifted = isLesson[index] === 1;
-      const y = lifted ? 0 : velocity[index * 3 + 1] ?? 0;
-      const z = velocity[index * 3 + 2] ?? 0;
-      const held = limit / Math.sqrt(limit * limit + x * x + y * y + z * z);
-      const climb = lifted ? (canopyHeight(index, top) - (positions[index * 3 + 1] ?? 0)) * CANOPY_PULL * heat : 0;
-      const nextX = (positions[index * 3] ?? 0) + x * held;
-      const nextY = (positions[index * 3 + 1] ?? 0) + y * held + (climb * limit) / Math.sqrt(limit * limit + climb * climb);
-      const nextZ = (positions[index * 3 + 2] ?? 0) + z * held;
-      positions[index * 3] = nextX;
-      positions[index * 3 + 1] = nextY;
-      positions[index * 3 + 2] = nextZ;
-      velocity[index * 3] = x * held * FRICTION;
-      velocity[index * 3 + 1] = y * held * FRICTION;
-      velocity[index * 3 + 2] = z * held * FRICTION;
-      furthest = Math.max(furthest, nextX * nextX + nextY * nextY + nextZ * nextZ);
+      if (holds[index] === 'held') velocity.fill(0, index * 3, index * 3 + 3);
+      else moveNode(index, top, limit, heat);
     }
-    extent = Math.sqrt(furthest);
+    measure();
+  };
+
+  const settleLate = (holds: readonly Hold[]): void => {
+    const { graph, living, positions, velocity, crowding } = field;
+    field = createField({ graph, living, frame, positions, velocity, crowding, holds });
+    late = new Uint8Array(graph.nodes.length);
+    ceiling = topOfNotes(true);
+    phase = field.free.length > 0 || holds.includes('rising') ? 'arriving' : 'settled';
+  };
+
+  const endPhase = (): void => {
+    steps = 0;
+    settleLate(field.holds.map((_, index) => (phase === 'opening' && late[index] === 1 ? 'free' : 'held')));
   };
 
   const step = (): void => {
     pairs = 0;
-    if (steps >= TOTAL_STEPS || count === 0) return;
+    if (phase === 'settled' || field.count === 0) return;
+    const { free, crowding, velocity, tree } = field;
     const waking = smooth(steps / WAKING_STEPS);
     const heat = 1 - smooth((steps - COOLING_FROM) / (TOTAL_STEPS - COOLING_FROM));
-    const limit = scale * (0.0015 + 0.03 * waking) * (0.02 + 0.98 * heat);
+    const limit = frame.scale * (0.0015 + 0.03 * waking) * (0.02 + 0.98 * heat);
     tree.build();
     const charge = CHARGE * heat * (0.1 + 0.9 * waking);
-    for (let index = steps % turns; index < count; index += turns) pairs += tree.push(index, crowding);
+    const turns = Math.max(1, Math.ceil(free.length / PUSHED_PER_STEP));
+    for (let slot = steps % turns; slot < free.length; slot += turns) pairs += tree.push(free[slot] ?? 0, crowding);
     for (let slot = 0; slot < velocity.length; slot += 1) velocity[slot] = (velocity[slot] ?? 0) + (crowding[slot] ?? 0) * charge;
-    for (let index = 0; index < count; index += 1) pullHome(index, heat);
+    for (const index of free) pullHome(index, heat);
     pullSprings(heat);
     moveNodes(limit, heat);
     steps += 1;
+    if (steps >= TOTAL_STEPS) endPhase();
+  };
+
+  const holdAfter = ({ graph, living, carry }: StageChange, index: number): Hold => {
+    const from = carry[index] ?? -1;
+    if (index >= living) return 'held';
+    if (from < 0 || phase === 'opening') return 'free';
+    const before = field.graph.nodes[from];
+    const now = graph.nodes[index];
+    const hold = field.holds[from] ?? 'held';
+    if (hold === 'free') return 'free';
+    return now?.kind === 'lesson' && (before?.level !== now.level || before.kind !== now.kind) ? 'rising' : hold;
+  };
+
+  const rebase = (change: StageChange): void => {
+    const { graph, living, carry } = change;
+    if (living > 0 && carry.subarray(0, living).every((from) => from < 0)) {
+      phase = 'opening';
+      steps = 0;
+      ceiling = null;
+    }
+    const canonical = frameFor(graph);
+    frame = phase === 'opening' ? canonical : { scale: frame.scale, lobes: new Map([...canonical.lobes, ...frame.lobes]) };
+    const holds = graph.nodes.map((_, index) => holdAfter(change, index));
+    const positions = carriedPositions(change, field.positions);
+    const velocity = carriedTriples(field.velocity, carry);
+    const crowding = carriedTriples(field.crowding, carry);
+    const wasLate = late;
+    field = createField({ graph, living, frame, positions, velocity, crowding, holds });
+    late = Uint8Array.from(carry, (from) => (from < 0 ? (steps > WAKING_STEPS ? 1 : 0) : wasLate[from] ?? 0));
+    measure();
+    if (phase === 'opening') return;
+    ceiling = topOfNotes(true);
+    if (holds.every((hold) => hold === 'held')) {
+      phase = 'settled';
+      return;
+    }
+    const stirred = carry.some((from, index) => (from < 0 ? index < living : holds[index] === 'rising'));
+    if (phase === 'settled') steps = 0;
+    else if (stirred) steps = Math.min(steps, COOLING_FROM);
+    phase = 'arriving';
   };
 
   return {
-    positions,
+    get positions() {
+      return field.positions;
+    },
     step,
-    settled: () => count === 0 || steps >= TOTAL_STEPS,
+    rebase,
+    settled: () => phase === 'settled' || field.count === 0,
     pairs: () => pairs,
     radius: () => extent,
   };
