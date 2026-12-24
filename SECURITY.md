@@ -43,7 +43,7 @@ Gatehouse listens on a socket file in `~/.obsidian-gatehouse`, a folder that onl
 | `liveFeedEntries` | 200 | Lines the feed in the panel keeps. |
 | `logMaxBytes` | 1,048,576 | Bytes in the activity log before a new one starts. One older log is kept. |
 
-When Gatehouse turns down requests for their form or their number, the panel shows at most one line each second for each kind of refusal on a connection. The log holds every one.
+When Gatehouse turns down requests for their form or their number, the panel shows at most one line each second for each kind of refusal on a connection, and the log holds every one. Two kinds of refusal leave less behind. A connection without the right token is written to the log and not shown in the panel. A connection refused because 4 are already open is neither logged nor shown.
 
 More than 10 agents that connect within 10 seconds, for example after the plugin is reloaded, meet the same limit as a flood. The ones that are refused can try again a moment later.
 
