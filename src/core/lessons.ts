@@ -54,8 +54,12 @@ const MARKS = 'Marks';
 const NOTE_ENDING = '.md';
 const SCORE_STEPS = 1000;
 const UNCONFIRMED_SHARE = 0.5;
+const TITLE_LEVEL = 1;
+const SECTION_LEVEL = 2;
 const DAY_MS = 86400000;
 const PROPERTY = /^([^\s:]+):(?:[ \t]+(.*))?$/su;
+const MISSPELT_COUNT = /^(?:(?:helped|wrong)(?:\s+:|:[^ \t])|(['"])(?:helped|wrong)\1\s*:)/u;
+const COUNT_KEYS: readonly string[] = ['helped', 'wrong'];
 const SINGLE_QUOTED = /^'((?:[^']|'')*)'$/su;
 const WHOLE_NUMBER = /^\d+$/u;
 const TIME = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/u;
@@ -86,6 +90,7 @@ const SOURCE_LEVELS = conflict('All sources must have the same level.');
 const SOURCE_TOP_LEVEL = conflict(`A lesson of level ${LIMITS.lessonLevelMax} cannot be a source.`);
 const ALREADY_MARKED = conflict('This session has already marked this lesson.');
 const OWN_LESSON = conflict('A session cannot mark its own lesson as having helped.');
+const COUNTS_UNREADABLE = conflict("This lesson's counts cannot be read.");
 const MARKS_HIDDEN = conflict('The note leaves a code block open, so a mark in it could not be read.');
 
 export const tidyText = (text: string): string => text.split(CRLF).join(LF).replace(TRAILING_LINE_FEEDS, '');
@@ -203,10 +208,13 @@ const withoutBlankEnds = (lines: readonly Line[]): string => {
     .join(LF);
 };
 
-const isTitle = (index: number, found: Found): boolean => index === 0 && found.heading.level === 1;
+const titleAt = (headings: readonly Found[]): number => {
+  const at = headings.findIndex(({ heading }) => heading.level <= SECTION_LEVEL);
+  return headings[at]?.heading.level === TITLE_LEVEL ? at : -1;
+};
 
 const sectionNamed = (lines: readonly Line[], headings: readonly Found[], name: string): Section | null => {
-  const at = headings.findIndex((found, index) => found.heading.text === name && !isTitle(index, found));
+  const at = headings.findIndex(({ heading }) => heading.level === SECTION_LEVEL && heading.text === name);
   const found = headings[at];
   if (found === undefined) return null;
   const next = headings.find((candidate, index) => index > at && candidate.heading.level <= found.heading.level);
@@ -240,7 +248,9 @@ export const parseLesson = (path: string, text: string): Lesson | null => {
   const level = wholeAt(block, 'level');
   if (level === null || level > LIMITS.lessonLevelMax) return null;
   const headings = headingsOf(lines);
-  const [title, next] = headings;
+  const titleIndex = titleAt(headings);
+  const title = headings[titleIndex];
+  const next = headings[titleIndex + 1];
   return {
     ...tallyOf(block),
     title: title?.heading.text ?? fileTitle(path),
@@ -300,6 +310,10 @@ const markEdit = (text: string, lineBreak: string, line: string): Edit => {
 
 const isMarkedBy = (text: string, session: string): boolean => marksIn(text)?.lines.some((line) => MARK_LINE.exec(line.text)?.[1] === session) ?? false;
 
+const hasReadableCounts = (lines: readonly Line[], block: Block): boolean =>
+  COUNT_KEYS.every((key) => propertyNamed(block, key) === undefined || wholeAt(block, key) !== null) &&
+  lines.slice(1, block.end - 1).every((line) => !MISSPELT_COUNT.test(line.text));
+
 const settingsFor = (tally: Tally, { verdict, time }: LessonMark): readonly Setting[] => {
   const after = { ...tally, [verdict]: tally[verdict] + 1 };
   const retires = !tally.retired && after.wrong >= LIMITS.lessonRetiringMarks && after.wrong > after.helped;
@@ -313,8 +327,10 @@ const settingsFor = (tally: Tally, { verdict, time }: LessonMark): readonly Sett
 export const markLesson = (text: string, mark: LessonMark): Result<string, BridgeError> => {
   const { client, session, verdict, note, time } = mark;
   const lesson = parseLesson('', text);
-  const block = blockOf(linesOf(text));
+  const lines = linesOf(text);
+  const block = blockOf(lines);
   if (lesson === null || block === null) return err(NOT_A_LESSON);
+  if (!hasReadableCounts(lines, block)) return err(COUNTS_UNREADABLE);
   if (isMarkedBy(text, session)) return err(ALREADY_MARKED);
   if (verdict === 'helped' && lesson.session === session) return err(OWN_LESSON);
   const lineBreak = lineBreakOf(text);

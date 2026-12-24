@@ -186,6 +186,77 @@ describe('parseLesson', () => {
   });
 });
 
+describe('a lesson the person rewrote', () => {
+  const HEAD = '---\ngatehouse: lesson\nlevel: 1\n---\n';
+
+  it.each([
+    { name: 'the title line is gone', body: 'Alpha.\n\n## Marks\n', title: 'Retry once', statement: 'Alpha.' },
+    { name: 'a title stands only after a second level heading', body: 'Alpha.\n\n## Evidence\n\nE\n\n# Late\n\nx\n', title: 'Retry once', statement: 'Alpha.' },
+    { name: 'a third level heading stands before the title', body: '### Aside\n\n# T\n\nAlpha.\n', title: 'T', statement: 'Alpha.' },
+    { name: 'the first heading is of the third level', body: 'Alpha.\n\n### Marks\n\nx\n', title: 'Retry once', statement: 'Alpha.' },
+  ])('has the right title when $name', ({ body, title, statement }) => {
+    expect(parsed(`${HEAD}${body}`)).toMatchObject({ title, statement });
+  });
+
+  it('has its evidence and sources under second level headings only, the first of each', () => {
+    const body = '# T\n\nS\n\n### Evidence\n\nno\n\n## Evidence\n\nyes\n\n### Sources\n\n- [[Lessons/no]]\n\n## Sources\n\n- [[Lessons/a]]\n\n# Evidence\n\nno\n\n## Sources\n\n- [[Lessons/no]]\n';
+    expect(parsed(`${HEAD}${body}`)).toMatchObject({ evidence: 'yes\n\n### Sources\n\n- [[Lessons/no]]', sources: ['Lessons/a.md'] });
+  });
+
+  it('keeps its statement when a mark is added to a note without its title line', () => {
+    const text = `${HEAD}Alpha.\n`;
+    const once = marked(text, { note: 'my words' });
+    expect(parsed(once)).toMatchObject({ title: 'Retry once', statement: 'Alpha.', helped: 1 });
+    expect(codeOf(markLesson(once, mark()))).toBe('CONFLICT');
+  });
+
+  it('takes no mark into a third level heading inside its evidence', () => {
+    const text = `${HEAD}# T\n\nS\n\n## Evidence\n\nE\n\n### Marks\n\nmine\n`;
+    const once = marked(text);
+    expect(parsed(once).evidence).toBe(parsed(text).evidence);
+    expect(once.endsWith(`mine\n\n## Marks\n\n- ${CREATED} reader ${READER} helped\n`)).toBe(true);
+  });
+
+  it.each(['helped: 1 # c', 'helped: many', 'helped:', 'helped: -1', 'helped: 1.5', 'helped: "1', 'helped: 99999999999999999999', 'helped : 4', 'helped:4', '"helped": 4', "'helped': 4", 'wrong: 2 # c', 'wrong: [1]', 'wrong : 1'])(
+    'reads the count %j as 0 and takes no mark',
+    (line) => {
+      const text = `---\ngatehouse: lesson\nlevel: 1\n${line}\n---\n# T\n\nS\n`;
+      expect(parsed(text)).toMatchObject({ helped: 0, wrong: 0 });
+      const expected = err({ code: 'CONFLICT', message: "This lesson's counts cannot be read." });
+      expect([markLesson(text, mark()), markLesson(text, mark({ verdict: 'wrong' }))]).toEqual([expected, expected]);
+    },
+  );
+
+  it.each(['helped: 4', 'helped: "4"', "helped:   '4'  ", '  helped: many', 'Helped: many', 'helped_by: me'])('takes a mark beside %j', (line) => {
+    const text = `---\ngatehouse: lesson\nlevel: 1\n${line}\n---\n# T\n\nS\n`;
+    expect(parsed(marked(text)).helped).toBe(parsed(text).helped + 1);
+  });
+
+  it('keeps every part but the count through a mark, however the note was put together', () => {
+    const properties = ['helped: 2', 'helped: 1 # c', 'wrong: 2', 'confirmed: true', 'retired: true', 'tags:', '  - a', 'note: |', '  wrong: 7', '', 'by: x'];
+    const body = ['# T', '', 'Alpha.', '## Evidence', 'Seen.', '## Sources', '- [[Lessons/a]]', '## Marks', '### Marks', '# Marks', '## marks', '```', '---', `- ${CREATED} y ${OTHER} helped`, '## Notes', '### Sources'];
+    let state = 843;
+    const next = (below: number): number => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return Math.floor((state / 0x100000000) * below);
+    };
+    const pick = (from: readonly string[], most: number): readonly string[] => Array.from({ length: next(most) }, () => from[next(from.length)] ?? '');
+    let count = 0;
+    for (let round = 0; round < 4000; round += 1) {
+      const text = ['---', 'gatehouse: lesson', 'level: 1', ...pick(properties, 6), '---', ...pick(body, 12)].join(round % 5 === 0 ? '\r\n' : '\n');
+      const before = parseLesson(PATH, text);
+      const result = markLesson(text, mark());
+      if (before === null || !result.ok) continue;
+      count += 1;
+      const { helpedAt: _at, ...kept } = parsed(result.value);
+      const { helpedAt: _before, ...expected } = { ...before, helped: before.helped + 1 };
+      expect(kept, text).toEqual(expected);
+      expect(codeOf(markLesson(result.value, mark())), text).toBe('CONFLICT');
+    }
+    expect(count).toBeGreaterThan(1000);
+  });
+});
+
 describe('draftRefusal', () => {
   const refusal = (change: Partial<LessonDraft>) => draftRefusal({ title: 'T', statement: 'S', evidence: null, ...change });
 
