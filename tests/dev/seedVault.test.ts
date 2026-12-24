@@ -74,6 +74,16 @@ describe('seedVault', () => {
     expect(existsSync(join(folder, 'Lessons'))).toBe(false);
   });
 
+  it('takes a vault that holds only the plugin and was never opened', async () => {
+    const folder = newFolder();
+    const elsewhere = newFolder();
+    write(folder, '.obsidian/community-plugins.json', '["gatehouse"]');
+    write(folder, '.obsidian/plugins/gatehouse/manifest.json', '{}');
+    symlinkSync(elsewhere, join(folder, '.obsidian/plugins/linked'));
+    expect(await seedVault(folder, sample)).toEqual({ refusal: null, written: noteIds.length, kept: 0 });
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
   it('refuses a folder inside a vault', async () => {
     const vault = newFolder();
     write(vault, '.obsidian/app.json', '{}');

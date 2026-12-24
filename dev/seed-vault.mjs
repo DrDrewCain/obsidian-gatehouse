@@ -49,7 +49,9 @@ const refusalFor = async (folder) => {
   if (await exists(join(folder, APP_FOLDER, 'workspace.json'))) return OPENED;
   if (await isInsideVault(folder)) return INSIDE;
   const entries = await orWhenMissing(readdir(folder, { recursive: true, withFileTypes: true }), []);
-  if (entries.some((entry) => entry.isSymbolicLink())) return HOLDS_LINK;
+  const appFolder = join(folder, APP_FOLDER);
+  const isOfTheApp = ({ parentPath }) => parentPath === appFolder || parentPath.startsWith(`${appFolder}/`);
+  if (entries.some((entry) => entry.isSymbolicLink() && !isOfTheApp(entry))) return HOLDS_LINK;
   const notes = entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md'));
   return notes.length > NOTES_ALLOWED ? TOO_MANY : null;
 };
