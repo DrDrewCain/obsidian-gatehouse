@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS } from '../../src/plugin/settings';
 import { LEVEL_SENTENCES, clientConfig } from '../../src/plugin/settingsText';
 import { LIMITS } from '../../src/shared/protocol';
 import type { Level } from '../../src/shared/protocol';
-import { descriptorPathFor, launcherPathFor, runtimeDirIn, socketPathFor, vaultKeyFor } from '../../src/transport/runtimeDir';
+import { descriptorPathFor, launcherPathFor, logPathFor, runtimeDirIn, socketPathFor, vaultKeyFor } from '../../src/transport/runtimeDir';
 import { controlsOf, settingNamed, takeMenus, takeModals, takeNotices } from '../fakes/obsidian';
 import type { FakeElement } from '../fakes/dom';
 import type { AppControls, Modal } from '../fakes/obsidian';
@@ -456,6 +456,18 @@ describe('the live panel', () => {
     expect(replies.filter((reply) => !reply.ok).length).toBeGreaterThan(10);
     const refusals = drawn(world, 'gatehouse-text').filter((text) => text === 'tried to look at the vault: refused, there were too many requests at once').length;
     expect([1, 2]).toContain(refusals);
+  });
+
+  it('shows the path of a request that the level refuses, and writes it in the activity log', async () => {
+    const world = await loadAndReady('read');
+    await running(world);
+    await runCommand(world, 'Show activity');
+    await clientOf(world).call('notes.append', { path: `Notes/a${String.fromCodePoint(0x200b)}.md`, content: 'x' });
+    expect(drawn(world, 'gatehouse-words')).toEqual(['tried to add to a note: refused, the level you have set does not allow it']);
+    expect(drawn(world, 'gatehouse-place')).toEqual(['Notes/a<U+200B>.md']);
+    const log = readFileSync(logPathFor(world.runtimeDir, vaultKeyFor(realpathSync.native(world.vaultPath))), 'utf8');
+    const entry: unknown = JSON.parse(log);
+    expect(entry).toMatchObject({ method: 'notes.append', path: `Notes/a${String.fromCodePoint(0x200b)}.md`, code: 'LEVEL_TOO_LOW' });
   });
 
   it('opens in the right sidebar once and is only revealed after that', async () => {

@@ -62,6 +62,7 @@ import type { ParsedRequest } from './schemas';
 import { matchNote, splitQuery } from './search';
 import { appendText, insertAfterHeading, readSection, replaceOnce, truncateUtf8 } from './textOps';
 import { utf8Length } from './utf8';
+import { isRecord } from './validate';
 
 export type DispatcherDeps = {
   readonly vault: VaultPort;
@@ -182,14 +183,20 @@ const runSafely = async <T>(work: Work<T>): Promise<Done<T>> => {
   }
 };
 
+const pathGivenIn = (params: unknown): string | null => {
+  const path = isRecord(params) ? params['path'] : null;
+  return typeof path === 'string' && path !== '' && path.length <= LIMITS.maxPathLength ? path : null;
+};
+
 const settle = async <T>(
   deps: DispatcherDeps,
   actor: Actor,
   method: DispatchMethod,
+  givenPath: string | null,
   admit: () => Result<Work<T>, BridgeError>,
 ): Promise<Settled<T>> => {
   const admitted = admitSafely(admit);
-  if (!admitted.ok) return conclude(deps, actor, method, { outcome: admitted, path: null, changeId: null });
+  if (!admitted.ok) return conclude(deps, actor, method, { outcome: admitted, path: givenPath, changeId: null });
   const work = admitted.value;
   if (actor.origin === 'agent') announce(deps, actor, method, work);
   const done = await runSafely(work);
@@ -718,7 +725,7 @@ export const createDispatcher = (deps: DispatcherDeps): Dispatcher => {
   const person: Actor = { origin: 'person', client: PERSON };
 
   const undoAsPerson = (pick: () => Result<JournalEntry, BridgeError>): Promise<Result<UndoResult, BridgeError>> =>
-    inTurn(async () => (await settle(deps, person, 'changes.undo', () => admitUndo(deps, journal, pick(), deps.policy))).outcome);
+    inTurn(async () => (await settle(deps, person, 'changes.undo', null, () => admitUndo(deps, journal, pick(), deps.policy))).outcome);
 
   const handle = (asker: Asker, method: string, params: unknown): Promise<Handled> => {
     const agent: Actor = { origin: 'agent', client: asker.name };
@@ -726,7 +733,7 @@ export const createDispatcher = (deps: DispatcherDeps): Dispatcher => {
       const refused: Settled<unknown> = { outcome: err(method === 'hello' ? HELLO_AGAIN : UNKNOWN_METHOD), path: null, changeId: null };
       return Promise.resolve(conclude(deps, agent, 'unknown', refused));
     }
-    const task = (): Promise<Handled> => settle(deps, agent, method, () => admitAgent(deps, journal, asker, method, params));
+    const task = (): Promise<Handled> => settle(deps, agent, method, pathGivenIn(params), () => admitAgent(deps, journal, asker, method, params));
     return requiredLevel(method) === 'edit' ? inTurn(task) : task();
   };
 

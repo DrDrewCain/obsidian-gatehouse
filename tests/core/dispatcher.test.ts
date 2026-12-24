@@ -801,10 +801,32 @@ describe('events', () => {
     { name: 'its level', level: 'read', method: 'notes.append', params: { path: 'Notes/a.md', content: 'x' }, code: 'LEVEL_TOO_LOW' },
     { name: 'its shape', level: 'edit', method: 'notes.read', params: { path: 'Notes/a.md', extra: 1 }, code: 'BAD_REQUEST' },
     { name: 'its path', level: 'edit', method: 'notes.read', params: { path: '.obsidian/app.json' }, code: 'FORBIDDEN_PATH' },
-  ] as const)('raises only a result with the code for a request refused for $name', async ({ level, method, params, code }) => {
+  ] as const)('raises only a result with the code and the path given for a request refused for $name', async ({ level, method, params, code }) => {
     const world = createWorld({ notes: { 'Notes/a.md': NOTE }, level });
     await world.handle(method, params);
-    expect(world.events).toEqual([{ kind: 'result', time: START_ISO, origin: 'agent', client: CLIENT, method, path: null, ok: false, code, changeId: null }]);
+    expect(world.events).toEqual([{ kind: 'result', time: START_ISO, origin: 'agent', client: CLIENT, method, path: params.path, ok: false, code, changeId: null }]);
+  });
+
+  it('carries a refused path of the greatest length', async () => {
+    const world = createWorld({ level: 'off' });
+    const path = 'a'.repeat(LIMITS.maxPathLength);
+    await world.handle('notes.read', { path });
+    expect(world.events).toMatchObject([{ path, code: 'LEVEL_TOO_LOW' }]);
+  });
+
+  it.each([
+    { name: 'is too long', params: { path: 'a'.repeat(LIMITS.maxPathLength + 1) } },
+    { name: 'is empty', params: { path: '' } },
+    { name: 'is a number', params: { path: 7 } },
+    { name: 'is a list', params: { path: ['Notes/a.md'] } },
+    { name: 'is missing', params: {} },
+    { name: 'is not in an object', params: 'Notes/a.md' },
+  ])('raises a refused result without a path when the path $name', async ({ params }) => {
+    const world = createWorld();
+    await world.handle('notes.read', params);
+    expect(world.events).toEqual([
+      { kind: 'result', time: START_ISO, origin: 'agent', client: CLIENT, method: 'notes.read', path: null, ok: false, code: 'BAD_REQUEST', changeId: null },
+    ]);
   });
 
   it.each(['notes.delete', 'hello'])('raises a result whose method is unknown for %s', async (method) => {
@@ -1102,9 +1124,9 @@ describe('Handled', () => {
     expect(codeOf(handled)).toBeNull();
   });
 
-  it.each(['Notes\\a.md', 'Notes//a.md', '/Notes/a.md', '.obsidian/a.md'])('holds null for the refused path %s', async (path) => {
+  it.each(['Notes\\a.md', 'Notes//a.md', '/Notes/a.md', '.obsidian/a.md'])('holds the refused path %s as it was given', async (path) => {
     const world = createWorld({ notes: { 'Notes/a.md': NOTE } });
-    expect((await world.handle('notes.read', { path })).path).toBeNull();
+    expect((await world.handle('notes.read', { path })).path).toBe(path);
   });
 
   it('keeps the path when the work fails after the policy accepted it', async () => {
