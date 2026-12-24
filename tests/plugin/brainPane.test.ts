@@ -266,19 +266,19 @@ describe('the brain pane while the vault changes', () => {
   it('draws a link once the app has resolved it', async () => {
     const world = await openPane();
     world.controls.linkNotes('b.md', LESSON);
-    world.controls.raiseResolved();
+    world.controls.raiseResolved('b.md');
     await passWindow(world);
     expect(brainOf(world).graphs.map(({ graph }) => graph.links.length)).toEqual([2]);
   });
 
   it('gives no graph when the app resolves the same links again', async () => {
     const world = await openPane();
-    world.controls.raiseResolved();
+    world.controls.raiseResolved('Work/a.md', 'b.md');
     await passWindow(world);
     expect(brainOf(world).graphs).toEqual([]);
     world.controls.addNote('c.md', '');
     await passWindow(world);
-    world.controls.raiseResolved();
+    world.controls.raiseResolved('c.md');
     await passWindow(world);
     expect(brainOf(world).graphs).toHaveLength(1);
   });
@@ -299,6 +299,134 @@ describe('the brain pane while the vault changes', () => {
     world.controls.writeNote(LESSON, lessonText(2, 'Said otherwise.'));
     await passWindow(world);
     expect(brainOf(world).graphs).toHaveLength(1);
+  });
+});
+
+describe('the work of the brain pane', () => {
+  const FULL = ['getMarkdownFiles', 'getFiles'];
+
+  const workSince = ({ controls }: World, before: number) => {
+    const calls = controls.calls().slice(before);
+    return { listed: calls.filter(({ method }) => FULL.includes(method)).length, read: calls.filter(({ method }) => method === 'cachedRead').map(({ path }) => path) };
+  };
+
+  const crowded = ({ controls }: World): void => {
+    for (let index = 0; index < 300; index += 1) controls.addNote(`Lessons/other ${index}.md`, lessonText(0));
+  };
+
+  const save = async (world: World, path: string, text = 'saved'): Promise<void> => {
+    world.controls.writeNote(path, text);
+    world.controls.raiseResolved(path);
+    await passWindow(world);
+  };
+
+  it('reads no note that is not adopted, as it opens and after a change', async () => {
+    const world = await openPane(crowded);
+    expect(workSince(world, 0).read).toEqual([LESSON]);
+    const before = world.controls.calls().length;
+    world.controls.addNote('c.md', '');
+    await passWindow(world);
+    expect(workSince(world, before)).toEqual({ listed: 1, read: [LESSON] });
+  });
+
+  it.each(['Work/a.md', 'Lessons/other 7.md'])('is none for a save of %s that changes no link', async (path) => {
+    const world = await openPane(crowded);
+    const before = world.controls.calls().length;
+    await save(world, path);
+    expect(workSince(world, before)).toEqual({ listed: 0, read: [] });
+    expect(brainOf(world).graphs).toEqual([]);
+  });
+
+  it('is one graph and no listing for a save that adds a link, and for one that takes it away', async () => {
+    const world = await openPane(crowded);
+    const before = world.controls.calls().length;
+    world.controls.linkNotes('b.md', LESSON);
+    await save(world, 'b.md');
+    expect(brainOf(world).graphs.map(({ graph }) => graph.links.length)).toEqual([2]);
+    world.controls.unlinkNotes('b.md', LESSON);
+    await save(world, 'b.md');
+    expect(brainOf(world).graphs.map(({ graph }) => graph.links.length)).toEqual([2, 1]);
+    expect(workSince(world, before)).toEqual({ listed: 0, read: [] });
+  });
+
+  it('is one read and no listing for a save of an adopted lesson', async () => {
+    const world = await openPane(crowded);
+    const before = world.controls.calls().length;
+    await save(world, LESSON, lessonText(2));
+    expect(brainOf(world).graphs).toHaveLength(1);
+    expect(workSince(world, before)).toEqual({ listed: 0, read: [LESSON] });
+  });
+
+  it('draws the links that the app resolves only after a rename was drawn', async () => {
+    const world = await openPane();
+    world.controls.renameNote('b.md', 'c.md');
+    await passWindow(world);
+    expect(brainOf(world).graphs.at(-1)?.graph.links).toEqual([]);
+    world.controls.unlinkNotes('Work/a.md', 'b.md');
+    world.controls.linkNotes('Work/a.md', 'c.md');
+    world.controls.raiseResolved();
+    await passWindow(world);
+    expect(brainOf(world).graphs.at(-1)?.graph.links).toHaveLength(1);
+    const before = world.controls.calls().length;
+    world.controls.raiseResolved();
+    await passWindow(world);
+    expect(workSince(world, before)).toEqual({ listed: 0, read: [] });
+  });
+
+  it('takes in a link that is resolved while the vault is read', async () => {
+    const world = await openPane();
+    world.controls.addNote('c.md', '');
+    world.win.runTimers();
+    world.controls.linkNotes('b.md', LESSON);
+    world.controls.raiseResolved('b.md');
+    await settle();
+    await passWindow(world);
+    expect(brainOf(world).graphs.at(-1)?.graph.links).toHaveLength(2);
+  });
+});
+
+describe('a brain pane that is not on screen', () => {
+  it('does nothing for a change until it is shown, and then draws once', async () => {
+    const world = await openPane();
+    world.win.setOnScreen(false);
+    const before = world.controls.calls().length;
+    world.controls.addNote('c.md', '');
+    world.controls.renameNote('b.md', 'd.md');
+    world.controls.raiseResolved('Work/a.md');
+    world.beliefs.send();
+    expect(world.win.timers()).toEqual([]);
+    await passWindow(world);
+    expect([brainOf(world).graphs, world.controls.calls().slice(before)]).toEqual([[], []]);
+    world.win.setOnScreen(true);
+    await passWindow(world);
+    expect(brainOf(world).graphs.map(({ graph, renamed }) => [idsOf(graph), renamed])).toEqual([[[LESSON, 'Work/a.md', 'c.md', 'd.md'], [{ from: 'b.md', to: 'd.md' }]]]);
+  });
+
+  it('does nothing when it goes out of sight inside the window', async () => {
+    const world = await openPane();
+    world.controls.addNote('c.md', '');
+    world.win.setOnScreen(false);
+    const before = world.controls.calls().length;
+    await passWindow(world);
+    expect([brainOf(world).graphs, world.controls.calls().slice(before)]).toEqual([[], []]);
+    world.win.setOnScreen(true);
+    await passWindow(world);
+    expect(brainOf(world).graphs).toHaveLength(1);
+  });
+
+  it('does nothing when it was opened out of sight', async () => {
+    const world = await openPane(({ win }) => win.setOnScreen(false));
+    world.controls.addNote('c.md', '');
+    expect(world.win.timers()).toEqual([]);
+  });
+
+  it('does nothing when it is shown with no change, and is watched no longer once it is closed', async () => {
+    const world = await openPane();
+    world.win.setOnScreen(false);
+    world.win.setOnScreen(true);
+    expect([world.win.timers(), world.win.sights()]).toEqual([[], 1]);
+    await world.pane.onClose();
+    expect(world.win.sights()).toBe(0);
   });
 });
 

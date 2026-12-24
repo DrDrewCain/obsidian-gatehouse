@@ -29,7 +29,8 @@ export type AppControls = {
   readonly writeNote: (path: string, content: string) => void;
   readonly failRead: (path: string) => void;
   readonly linkNotes: (from: string, to: string) => void;
-  readonly raiseResolved: () => void;
+  readonly unlinkNotes: (from: string, to: string) => void;
+  readonly raiseResolved: (...saved: readonly string[]) => void;
   readonly activate: (path: string | null) => void;
   readonly listeners: () => number;
   readonly content: (path: string) => string | undefined;
@@ -738,7 +739,16 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   linkNotes: (from, to) => {
     metadata.resolvedLinks[from] = { ...metadata.resolvedLinks[from], [to]: 1 };
   },
-  raiseResolved: () => metadata.trigger('resolved'),
+  unlinkNotes: (from, to) => {
+    metadata.resolvedLinks[from] = Object.fromEntries(Object.entries(metadata.resolvedLinks[from] ?? {}).filter(([target]) => target !== to));
+  },
+  raiseResolved: (...saved) => {
+    for (const path of saved) {
+      metadata.trigger('changed', noteAt(store, path), store.contents.get(path) ?? '', {});
+      metadata.trigger('resolve', noteAt(store, path));
+    }
+    metadata.trigger('resolved');
+  },
   activate: (path) => {
     store.activeFile = path === null ? null : noteAt(store, path);
   },

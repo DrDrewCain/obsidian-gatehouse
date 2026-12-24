@@ -2,12 +2,12 @@ import { ItemView } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import type { Rename } from '../brain/change';
 import { buildGraph } from '../brain/graph';
-import type { GraphInput } from '../brain/graph';
 import type { BrainView, BrainViewOptions } from '../brain/view';
 import type { LiveEvent } from '../core/events';
 import { visible } from './describe';
 import type { FanOut } from './fanOut';
-import { sameGraphInput } from './vaultGraph';
+import { createGraphIndex } from './vaultGraph';
+import type { GraphIndex } from './vaultGraph';
 import type { VaultSource } from './vaultSource';
 
 export const BRAIN_VIEW_TYPE = 'gatehouse-brain';
@@ -23,13 +23,16 @@ export type BrainPaneDeps = {
   readonly notify: (text: string) => void;
 };
 
-type Shown = { readonly view: BrainView; input: GraphInput };
+type Shown = { readonly view: BrainView; readonly index: GraphIndex };
+type Pending = { whole: boolean; readonly saved: Set<string>; readonly renames: Rename[] };
 
 const DISPLAY_TEXT = 'Brain';
 const ICON = 'brain';
 const REDRAW_MS = 500;
 const FAULT_TEXT = 'The brain could not be drawn.';
 const FAULT_NOTICE = `Gatehouse: ${FAULT_TEXT}`;
+
+const nonePending = (): Pending => ({ whole: false, saved: new Set(), renames: [] });
 
 const nothing = (): void => undefined;
 
@@ -55,8 +58,8 @@ const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) =
   let shown: Shown | null = null;
   let over = false;
   let busy = true;
-  let changed = false;
-  let renames: readonly Rename[] = [];
+  let onScreen = true;
+  let pending = nonePending();
   let cancelTimer: () => void = nothing;
 
   const end = (): void => {
@@ -79,21 +82,32 @@ const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) =
     }
   };
 
-  const redraw = async (): Promise<void> => {
-    changed = false;
-    const renamed = renames;
-    renames = [];
+  const readVault = async (): Promise<(index: GraphIndex) => boolean> => {
     const input = await deps.vault.read();
-    if (shown === null) return;
-    if (!sameGraphInput(shown.input, input)) {
-      shown.view.setGraph(buildGraph(input), renamed);
-      shown.input = input;
+    return (index) => index.replace(input);
+  };
+
+  const readNotes = async (paths: ReadonlySet<string>): Promise<(index: GraphIndex) => boolean> => {
+    const read = await Promise.all([...paths].map(deps.vault.readNote));
+    const notes = read.filter((note) => note !== null);
+    return (index) => notes.map(index.update).includes(true);
+  };
+
+  const redraw = async (): Promise<void> => {
+    if (!onScreen) {
+      busy = false;
+      return;
     }
+    const { whole, saved, renames } = pending;
+    pending = nonePending();
+    const apply = await (whole ? readVault() : readNotes(saved));
+    if (shown === null) return;
+    if (apply(shown.index)) shown.view.setGraph(buildGraph(shown.index.input()), renames);
     rest();
   };
 
   const schedule = (): void => {
-    if (busy || over) return;
+    if (busy || over || !onScreen || !(pending.whole || pending.saved.size > 0)) return;
     busy = true;
     const timer = win.setTimeout(() => void redraw().catch(fail), REDRAW_MS);
     cancelTimer = () => win.clearTimeout(timer);
@@ -101,12 +115,21 @@ const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) =
 
   const rest = (): void => {
     busy = false;
-    if (changed) schedule();
+    schedule();
   };
 
   const noteChange = (): void => {
-    changed = true;
+    pending.whole = true;
     schedule();
+  };
+
+  const watchSight = (): (() => void) => {
+    const sight = new win.IntersectionObserver((entries) => {
+      onScreen = entries.at(-1)?.isIntersecting ?? onScreen;
+      schedule();
+    });
+    sight.observe(content);
+    return () => sight.disconnect();
   };
 
   const pushEvent = (event: LiveEvent): void => {
@@ -120,11 +143,16 @@ const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) =
       deps.onEvent(pushEvent),
       deps.vault.watch({
         changed: noteChange,
+        saved: (path) => {
+          pending.saved.add(path);
+          schedule();
+        },
         renamed: (rename) => {
-          renames = [...renames, rename];
+          pending.renames.push(rename);
           noteChange();
         },
       }),
+      watchSight(),
     ];
     const input = await deps.vault.read();
     if (over) return;
@@ -138,7 +166,7 @@ const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) =
         if (!over) showFault(message);
       },
     });
-    shown = { view, input };
+    shown = { view, index: createGraphIndex(input) };
     view.setClients(deps.clients());
     leaves = [...leaves, deps.onClients(view.setClients)];
     for (const event of early.splice(0)) view.push(event);

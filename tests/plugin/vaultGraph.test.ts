@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildGraph } from '../../src/brain/graph';
 import type { GraphInput } from '../../src/brain/graph';
 import type { Lesson } from '../../src/core/lessons';
-import { graphInputOf, sameGraphInput } from '../../src/plugin/vaultGraph';
+import { createGraphIndex, graphInputOf, sameGraphInput } from '../../src/plugin/vaultGraph';
 import type { VaultNotes } from '../../src/plugin/vaultGraph';
 
 const LESSON: Lesson = {
@@ -81,5 +81,38 @@ describe('sameGraphInput', () => {
   ])('is false when $name', ({ other }) => {
     expect(sameGraphInput(input, other)).toBe(false);
     expect(sameGraphInput(other, input)).toBe(false);
+  });
+});
+
+describe('createGraphIndex', () => {
+  const note = (id: string) => ({ kind: 'note', id }) as const;
+  const first: GraphInput = { nodes: [note('a.md'), note('b.md'), note('Caf\u00e9.md')], links: [{ from: 'a.md', to: 'b.md' }] };
+
+  it.each([
+    { name: 'the same links', update: { node: note('a.md'), targets: ['b.md'] } },
+    { name: 'the same links and one to a file that is no note', update: { node: note('a.md'), targets: ['b.md', 'picture.png'] } },
+    { name: 'a note it does not hold', update: { node: note('z.md'), targets: ['b.md'] } },
+  ])('takes nothing from $name', ({ update }) => {
+    const index = createGraphIndex(first);
+    expect(index.update(update)).toBe(false);
+    expect(sameGraphInput(index.input(), first)).toBe(true);
+  });
+
+  it('takes the links and the node of one note, and leaves the others', () => {
+    const index = createGraphIndex(first);
+    expect(index.update({ node: note('b.md'), targets: ['Cafe\u0301.md', 'a.md'] })).toBe(true);
+    expect(index.update({ node: { kind: 'lesson', id: 'a.md', level: 0, weight: 1 }, targets: [] })).toBe(true);
+    const wanted: GraphInput = {
+      nodes: [{ kind: 'lesson', id: 'a.md', level: 0, weight: 1 }, note('b.md'), note('Caf\u00e9.md')],
+      links: [{ from: 'b.md', to: 'Cafe\u0301.md' }, { from: 'b.md', to: 'a.md' }],
+    };
+    expect(sameGraphInput(index.input(), wanted)).toBe(true);
+  });
+
+  it('is replaced by another vault, and says whether anything is new', () => {
+    const index = createGraphIndex(first);
+    expect(index.replace({ nodes: [...first.nodes].reverse(), links: first.links })).toBe(false);
+    expect(index.replace({ nodes: first.nodes, links: [] })).toBe(true);
+    expect(index.input().links).toEqual([]);
   });
 });

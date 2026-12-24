@@ -1,6 +1,11 @@
 type Pending = { readonly id: number; readonly run: () => void; readonly ms: number };
 
+type SightReport = (entries: readonly { readonly isIntersecting: boolean }[]) => void;
+
 export class FakeWindow {
+  #onScreen = true;
+  readonly #sights = new Set<SightReport>();
+  readonly IntersectionObserver = this.#observerClass();
   #issued = 0;
   #frames: Pending[] = [];
   #timers: Pending[] = [];
@@ -8,6 +13,38 @@ export class FakeWindow {
   #next(run: () => void, ms: number): Pending {
     this.#issued += 1;
     return { id: this.#issued, run, ms };
+  }
+
+  #observerClass(): new (report: SightReport) => { readonly observe: () => void; readonly disconnect: () => void } {
+    const sights = this.#sights;
+    const isOnScreen = (): boolean => this.#onScreen;
+    return class {
+      readonly #report: SightReport;
+
+      constructor(report: SightReport) {
+        this.#report = report;
+      }
+
+      observe(): void {
+        sights.add(this.#report);
+        queueMicrotask(() => {
+          if (sights.has(this.#report)) this.#report([{ isIntersecting: isOnScreen() }]);
+        });
+      }
+
+      disconnect(): void {
+        sights.delete(this.#report);
+      }
+    };
+  }
+
+  setOnScreen(isIntersecting: boolean): void {
+    this.#onScreen = isIntersecting;
+    for (const report of [...this.#sights]) report([{ isIntersecting }]);
+  }
+
+  sights(): number {
+    return this.#sights.size;
   }
 
   requestAnimationFrame(run: () => void): number {
