@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { BridgeState } from '../../src/plugin/bridge';
-import { statusText } from '../../src/plugin/statusBar';
+import { noticesFor, statusText, undoNotice } from '../../src/plugin/statusBar';
 import type { Level } from '../../src/shared/protocol';
+import { err, ok } from '../../src/shared/result';
 
 const PROBLEM = 'The activity log could not be written.';
 
@@ -22,5 +23,50 @@ const ROWS: readonly Row[] = [
 describe('the text of the status bar', () => {
   it.each(ROWS)('is "$shown" at level $level', ({ shown, level, state }) => {
     expect(statusText(level, state)).toBe(shown);
+  });
+});
+
+describe('the notices for a change of state', () => {
+  const failed = stateOf({ problem: PROBLEM });
+  const other = 'The vault folder could not be found.';
+
+  it.each([
+    { name: 'two equal states', before: stateOf({ clients: ['claude-code'] }), after: stateOf({ clients: ['claude-code'] }), notices: [] },
+    { name: 'a new problem', before: stateOf(), after: failed, notices: [`Gatehouse: ${PROBLEM}`] },
+    { name: 'the same problem in both', before: failed, after: stateOf({ problem: PROBLEM }), notices: [] },
+    { name: 'a different problem', before: failed, after: stateOf({ problem: other }), notices: [`Gatehouse: ${other}`] },
+    { name: 'a problem that went away', before: failed, after: stateOf(), notices: [] },
+    { name: 'a new client', before: stateOf(), after: stateOf({ clients: ['claude-code'] }), notices: ['Gatehouse: claude-code connected (Read)'] },
+    {
+      name: 'two new clients',
+      before: stateOf(),
+      after: stateOf({ clients: ['claude-code', 'claude-code 2'] }),
+      notices: ['Gatehouse: claude-code connected (Read)', 'Gatehouse: claude-code 2 connected (Read)'],
+    },
+    { name: 'a client that left', before: stateOf({ clients: ['claude-code'] }), after: stateOf(), notices: [] },
+    {
+      name: 'a new problem and a new client together',
+      before: stateOf(),
+      after: stateOf({ problem: PROBLEM, clients: ['claude-code'] }),
+      notices: [`Gatehouse: ${PROBLEM}`, 'Gatehouse: claude-code connected (Read)'],
+    },
+  ])('are right for $name', ({ before, after, notices }) => {
+    expect(noticesFor('read', before, after)).toEqual(notices);
+  });
+});
+
+describe('the notice for an undo', () => {
+  const undone = (path: string) => ok({ id: 'c1', path, restored: 'content' } as const);
+
+  it('names the note', () => {
+    expect(undoNotice(undone('Notes/a.md'))).toBe('Gatehouse: undid the change to Notes/a.md');
+  });
+
+  it('shows a hidden character of the path as its code', () => {
+    expect(undoNotice(undone(`Notes/a${String.fromCodePoint(0x202e)}b.md`))).toBe('Gatehouse: undid the change to Notes/a<U+202E>b.md');
+  });
+
+  it('gives the reason of a refusal', () => {
+    expect(undoNotice(err({ code: 'CONFLICT', message: 'The note has changed since.' }))).toBe('Gatehouse: could not undo. The note has changed since.');
   });
 });
