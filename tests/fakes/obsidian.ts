@@ -13,7 +13,16 @@ export type AppControls = {
   readonly content: (path: string) => string | undefined;
   readonly paths: () => readonly string[];
   readonly calls: () => readonly Call[];
+  readonly storeData: (data: unknown) => void;
+  readonly holdData: () => () => void;
+  readonly failSave: () => void;
+  readonly savedData: () => readonly unknown[];
+  readonly readyLayout: () => void;
+  readonly statusBarItems: () => readonly StatusBarItem[];
+  readonly commands: () => readonly CommandEntry[];
 };
+
+type CommandEntry = { readonly id: string; readonly name: string; readonly callback?: () => unknown };
 
 type FileStats = { ctime: number; mtime: number; size: number };
 
@@ -28,6 +37,13 @@ type Store = {
   processFailure: Error | null;
   trashRemoves: boolean;
   clock: number;
+  data: unknown;
+  dataHeld: Promise<void>;
+  saveFails: boolean;
+  readonly saved: unknown[];
+  readonly layoutCallbacks: (() => unknown)[];
+  readonly statusBarItems: StatusBarItem[];
+  readonly commands: CommandEntry[];
 };
 
 const ROOT_PATH = '/';
@@ -38,6 +54,7 @@ const FRONT_MATTER_END = '\n---\n';
 const KEY_SEPARATOR = ': ';
 
 const registry = new WeakMap<object, AppControls>();
+const appStores = new WeakMap<object, Store>();
 
 const record = (store: Store, method: string, path: string | null, detail: string | null = null): void => {
   store.calls.push({ method, path, detail });
@@ -391,6 +408,10 @@ export class Workspace {
     return leaf;
   }
 
+  onLayoutReady(callback: () => unknown): void {
+    this.#store.layoutCallbacks.push(callback);
+  }
+
   iterateAllLeaves(callback: (leaf: WorkspaceLeaf) => unknown): void {
     for (const leaf of [...this.#store.leaves]) callback(leaf);
   }
@@ -418,6 +439,13 @@ const createStore = (): Store => ({
   processFailure: null,
   trashRemoves: true,
   clock: 0,
+  data: null,
+  dataHeld: Promise.resolve(),
+  saveFails: false,
+  saved: [],
+  layoutCallbacks: [],
+  statusBarItems: [],
+  commands: [],
 });
 
 const addFolderPath = (store: Store, vault: Vault, path: string): void => {
@@ -470,6 +498,25 @@ const controlsFor = (store: Store, vault: Vault): AppControls => ({
   content: (path) => store.contents.get(path),
   paths: () => [...store.entries.keys()].filter((path) => path !== ROOT_PATH).sort(),
   calls: () => [...store.calls],
+  storeData: (data) => {
+    store.data = data;
+  },
+  holdData: () => {
+    let release: () => void = () => undefined;
+    store.dataHeld = new Promise((resolve) => {
+      release = resolve;
+    });
+    return release;
+  },
+  failSave: () => {
+    store.saveFails = true;
+  },
+  savedData: () => [...store.saved],
+  readyLayout: () => {
+    for (const callback of store.layoutCallbacks.splice(0)) callback();
+  },
+  statusBarItems: () => [...store.statusBarItems],
+  commands: () => [...store.commands],
 });
 
 export class App {
@@ -484,6 +531,7 @@ export class App {
     this.workspace = new Workspace(store, this.vault);
     this.fileManager = new FileManager(store, this.vault);
     registry.set(this, controlsFor(store, this.vault));
+    appStores.set(this, store);
   }
 }
 
@@ -492,3 +540,101 @@ export const controlsOf = (app: object): AppControls => {
   if (controls === undefined) throw new Error('The stand-in did not build this object.');
   return controls;
 };
+
+const storeOfApp = (app: object): Store => {
+  const store = appStores.get(app);
+  if (store === undefined) throw new Error('The stand-in did not build this app.');
+  return store;
+};
+
+const raisedNotices: string[] = [];
+const shownMenus: Menu[] = [];
+
+export const takeNotices = (): readonly string[] => raisedNotices.splice(0);
+
+export const takeMenus = (): readonly Menu[] => shownMenus.splice(0);
+
+export class Notice {
+  readonly message: string;
+
+  constructor(message: string) {
+    this.message = message;
+    raisedNotices.push(message);
+  }
+}
+
+export class MenuItem {
+  title = '';
+  checked = false;
+  choose: () => unknown = () => undefined;
+
+  setTitle(title: string): this {
+    this.title = title;
+    return this;
+  }
+
+  setChecked(checked: boolean): this {
+    this.checked = checked;
+    return this;
+  }
+
+  onClick(callback: () => unknown): this {
+    this.choose = callback;
+    return this;
+  }
+}
+
+export class Menu {
+  readonly items: MenuItem[] = [];
+
+  addItem(build: (item: MenuItem) => unknown): this {
+    const item = new MenuItem();
+    build(item);
+    this.items.push(item);
+    return this;
+  }
+
+  showAtMouseEvent(): this {
+    shownMenus.push(this);
+    return this;
+  }
+}
+
+export class StatusBarItem extends EventTarget {
+  textContent = '';
+  readonly classes = new Set<string>();
+  readonly classList = { add: (name: string): unknown => this.classes.add(name) };
+}
+
+export class Plugin {
+  app: App;
+  manifest: unknown;
+
+  constructor(app: App, manifest: unknown) {
+    this.app = app;
+    this.manifest = manifest;
+  }
+
+  addStatusBarItem(): StatusBarItem {
+    const item = new StatusBarItem();
+    storeOfApp(this.app).statusBarItems.push(item);
+    return item;
+  }
+
+  addCommand(command: CommandEntry): CommandEntry {
+    storeOfApp(this.app).commands.push(command);
+    return command;
+  }
+
+  async loadData(): Promise<unknown> {
+    const store = storeOfApp(this.app);
+    await store.dataHeld;
+    return store.data;
+  }
+
+  async saveData(data: unknown): Promise<void> {
+    const store = storeOfApp(this.app);
+    if (store.saveFails) throw new Error('The data cannot be saved.');
+    store.saved.push(data);
+  }
+}

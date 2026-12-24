@@ -3,8 +3,11 @@ import { basename, join } from 'node:path';
 
 const DIST = 'dist';
 
+const LAUNCHER_EXTERNALS = ['crypto', 'fs', 'fs/promises', 'net', 'os', 'path'];
+
 const ALLOWED_EXTERNALS = {
-  launcher: ['crypto', 'fs', 'fs/promises', 'net', 'os', 'path'],
+  launcher: LAUNCHER_EXTERNALS,
+  main: ['obsidian', ...LAUNCHER_EXTERNALS],
 };
 
 const bareName = (specifier) => specifier.replace(/^node:/, '');
@@ -44,6 +47,11 @@ const unlistedImports = async (metaPath) => {
     .map(({ file, module }) => `${metaPath}: ${file} imports ${module}, which is not on the list`);
 };
 
+const missingBundles = (metas) => {
+  const built = metas.map(bundleName);
+  return Object.keys(ALLOWED_EXTERNALS).filter((name) => !built.includes(name));
+};
+
 const declaredDependencies = async () => {
   const pkg = await readJson('package.json');
   return Object.keys(pkg.dependencies ?? {});
@@ -52,7 +60,7 @@ const declaredDependencies = async () => {
 const main = async () => {
   const failures = [];
   const metas = await metaFiles();
-  if (metas.length === 0) failures.push(`no metafiles found in ${DIST}`);
+  for (const name of missingBundles(metas)) failures.push(`no metafile for bundle ${name} in ${DIST}`);
   for (const metaPath of metas) {
     for (const input of await offendingInputs(metaPath)) {
       failures.push(`${metaPath}: bundled input outside src/: ${input}`);

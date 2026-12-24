@@ -2,6 +2,10 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  define: {
+    GATEHOUSE_LAUNCHER_SOURCE: JSON.stringify('launcher stand-in'),
+    GATEHOUSE_VERSION: JSON.stringify('0.0.0'),
+  },
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
