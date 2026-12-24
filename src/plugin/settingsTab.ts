@@ -34,6 +34,7 @@ const LIST_BOXES: readonly ListBox[] = [
 const LESSONS_SENTENCE =
   'Agents keep what they learn here, one note per lesson. Only the lesson tools can change these notes. Leave it empty to switch lessons off.';
 const SCOPE_SENTENCE = 'Claude Code adds this for the project folder you run it in. Put --scope user after add to have it in every project.';
+const LEVEL_FIRST = 'Choose Read or Edit first. The launcher is written when the bridge starts.';
 const COPY = 'Copy';
 const COPIED = 'Copied';
 
@@ -68,13 +69,14 @@ export class GatehouseSettingsTab extends PluginSettingTab {
     this.#leaveAll();
     const { containerEl } = this;
     containerEl.replaceChildren();
-    this.#drawLevel(containerEl);
+    const connect = containerEl.ownerDocument.createElement('div');
+    connect.className = 'gatehouse-connect';
+    this.#drawLevel(containerEl, () => this.#drawConnect(connect));
     for (const box of LIST_BOXES) this.#drawList(containerEl, box);
     this.#drawLessonsFolder(containerEl);
     new Setting(containerEl).setName('Connect an agent').setHeading();
-    this.#drawCopyable(containerEl, 'Claude Code', 'Run this command in a terminal.', this.#deps.command());
-    append(containerEl, 'p', 'gatehouse-note', SCOPE_SENTENCE);
-    this.#drawCopyable(containerEl, 'Other MCP clients', 'Add this block to the settings of the client.', this.#deps.clientConfig());
+    containerEl.append(connect);
+    this.#drawConnect(connect);
     new Setting(containerEl)
       .setName('Live panel')
       .setDesc('Shows who is connected and what each agent does.')
@@ -110,21 +112,34 @@ export class GatehouseSettingsTab extends PluginSettingTab {
     });
   }
 
-  #drawLevel(container: HTMLElement): void {
+  #drawConnect(region: HTMLElement): void {
+    region.replaceChildren();
+    if (this.#deps.settings().level === 'off') {
+      append(region, 'p', 'gatehouse-note', LEVEL_FIRST);
+      return;
+    }
+    this.#drawCopyable(region, 'Claude Code', 'Run this command in a terminal.', this.#deps.command());
+    append(region, 'p', 'gatehouse-note', SCOPE_SENTENCE);
+    this.#drawCopyable(region, 'Other MCP clients', 'Add this block to the settings of the client.', this.#deps.clientConfig());
+  }
+
+  #drawLevel(container: HTMLElement, changed: () => void): void {
     new Setting(container)
       .setName('Level')
       .setDesc('What agents may do in this vault.')
       .addDropdown((dropdown) => {
         for (const level of LEVELS) dropdown.addOption(level, LEVEL_WORDS[level]);
-        dropdown.setValue(this.#deps.settings().level).onChange((value) => this.#chooseLevel(value));
+        dropdown.setValue(this.#deps.settings().level).onChange((value) => this.#chooseLevel(value, changed));
       });
     const list = append(container, 'ul', 'gatehouse-levels');
     for (const level of LEVELS) append(list, 'li', 'gatehouse-note', `${LEVEL_WORDS[level]}: ${LEVEL_SENTENCES[level]}`);
   }
 
-  async #chooseLevel(value: string): Promise<void> {
+  async #chooseLevel(value: string, changed: () => void): Promise<void> {
     const level = LEVELS.find((known) => known === value);
-    if (level !== undefined) await this.#deps.setLevel(level);
+    if (level === undefined) return;
+    await this.#deps.setLevel(level);
+    changed();
   }
 
   #drawList(container: HTMLElement, { list, name, description }: ListBox): void {

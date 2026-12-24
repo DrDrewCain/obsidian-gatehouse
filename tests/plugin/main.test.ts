@@ -569,8 +569,26 @@ describe('the settings tab', () => {
     expect(notes()).toEqual([]);
   });
 
-  it('shows the command and the block for other clients, and copies each', async () => {
+  const connectPart = (tab: FakeElement): FakeElement => {
+    const [part, ...others] = tab.all('gatehouse-connect');
+    if (part === undefined || others.length > 0) throw new Error('not one part');
+    return part;
+  };
+
+  it('shows how to connect only at a level at which the launcher is written', async () => {
     const world = await loadAndReady('off');
+    const tab = openTab(world);
+    const first = 'Choose Read or Edit first. The launcher is written when the bridge starts.';
+    expect([connectPart(tab).textContent, tab.all('gatehouse-code')]).toEqual([first, []]);
+    await enter(tab, 'Level', 'read');
+    expect(tab.all('gatehouse-code')).toHaveLength(2);
+    expect(connectPart(tab).textContent).not.toContain(first);
+    await enter(tab, 'Level', 'off');
+    expect([connectPart(tab).textContent, tab.all('gatehouse-code')]).toEqual([first, []]);
+  });
+
+  it('shows the command and the block for other clients, and copies each', async () => {
+    const world = await loadAndReady('read');
     const texts: string[] = [];
     copied(async (text) => {
       texts.push(text);
@@ -583,19 +601,19 @@ describe('the settings tab', () => {
     expect(shown).toEqual([command, clientConfig(launcher, vault)]);
     expect(tab.textContent).toContain('Claude Code adds this for the project folder you run it in. Put --scope user after add to have it in every project.');
     expect(settingNamed(tab, 'Connect an agent').heading).toBe(true);
-    await press(tab, 'Claude Code');
-    await press(tab, 'Other MCP clients');
+    await press(connectPart(tab), 'Claude Code');
+    await press(connectPart(tab), 'Other MCP clients');
     expect(texts).toEqual(shown);
-    expect(settingNamed(tab, 'Claude Code').button?.text).toBe('Copied');
+    expect(settingNamed(connectPart(tab), 'Claude Code').button?.text).toBe('Copied');
   });
 
   it('says so when a text cannot be copied', async () => {
-    const world = await loadAndReady('off');
+    const world = await loadAndReady('read');
     copied(() => Promise.reject(new Error('refused')));
     const tab = openTab(world);
-    await press(tab, 'Claude Code');
+    await press(connectPart(tab), 'Claude Code');
     expect(takeNotices()).toEqual(['Gatehouse: The text could not be copied.']);
-    expect(settingNamed(tab, 'Claude Code').button?.text).toBe('Copy');
+    expect(settingNamed(connectPart(tab), 'Claude Code').button?.text).toBe('Copy');
   });
 
   it('opens the live panel', async () => {
