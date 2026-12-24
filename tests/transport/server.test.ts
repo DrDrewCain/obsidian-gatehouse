@@ -843,10 +843,13 @@ describe('the live events of what the server refuses itself', () => {
   });
 
   it('raise none before a hello is accepted, and a listener that throws changes nothing', async () => {
-    const { socketPath, events } = await startBridge();
-    const early = connect(socketPath);
-    early.sendRaw('not json\n');
-    await early.next();
+    const { socketPath, events } = await startBridge({ limits: { maxFrameBytes: 1024, rateCapacity: 1 } });
+    for (const line of ['not json\n', `${'x'.repeat(1025)}\n`, [requestFrame(1), requestFrame(2), requestFrame(3)].map(lineOf).join('')]) {
+      const early = connect(socketPath);
+      early.sendRaw(line);
+      expect(await early.next()).toMatchObject({ ok: false });
+      await early.closed();
+    }
     expect(events).toEqual([]);
     const failing = await startBridge({
       socketPath: shortPath('t.s'),
