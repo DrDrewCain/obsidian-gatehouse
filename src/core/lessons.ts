@@ -107,7 +107,7 @@ export const draftRefusal = ({ title, statement, evidence }: Pick<LessonDraft, '
 
 export const noteRefusal = (note: string): BridgeError | null => (LINE_BREAK.test(note) || holdsHeading(note) ? NOTE_LINES : null);
 
-const linkTo = (path: string): string => `- [[${path.endsWith(NOTE_ENDING) ? path.slice(0, -NOTE_ENDING.length) : path}]]`;
+const linkTo = (path: string): string => `- [[${path}]]`;
 
 export const lessonText = (draft: LessonDraft): string => {
   const evidence = draft.evidence === null ? [] : ['', `## ${EVIDENCE}`, '', draft.evidence];

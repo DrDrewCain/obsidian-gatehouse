@@ -71,7 +71,7 @@ describe('the text of a new lesson', () => {
   it('adds the evidence and then the sources, in the order given', () => {
     const text = lessonText(draft({ level: 1, evidence: 'Seen twice.', sources: ['Lessons/b.md', 'Lessons/a.md'] }));
     expect(text.slice(text.indexOf('# Retry'))).toBe(
-      '# Retry once\n\nA flaky call works the second time.\n\n## Evidence\n\nSeen twice.\n\n## Sources\n\n- [[Lessons/b]]\n- [[Lessons/a]]\n',
+      '# Retry once\n\nA flaky call works the second time.\n\n## Evidence\n\nSeen twice.\n\n## Sources\n\n- [[Lessons/b.md]]\n- [[Lessons/a.md]]\n',
     );
   });
 
@@ -179,8 +179,8 @@ describe('parseLesson', () => {
   });
 
   it('reads sources from list lines under Sources only, without an alias or a heading', () => {
-    const text = `${block('gatehouse: lesson', 'level: 1')}\n## Sources\n\nSee [[Lessons/no]].\n- [[Lessons/a|A]] and [[Lessons/b#Part]]\n* [[Lessons/c.md]]\n- [[Lessons/v1.2]]\n- [[ ]]\n\n## Marks\n\n- [[Lessons/no]]\n`;
-    expect(parsed(text).sources).toEqual(['Lessons/a.md', 'Lessons/b.md', 'Lessons/c.md', 'Lessons/v1.2.md']);
+    const text = `${block('gatehouse: lesson', 'level: 1')}\n## Sources\n\nSee [[Lessons/no]].\n- [[Lessons/a|A]] and [[Lessons/b#Part]]\n* [[Lessons/c.md]]\n- [[Lessons/v1.2]]\n- [[Lessons/d.md.md]]\n- [[Lessons/e.canvas]]\n- [[Lessons/f.base]]\n- [[ ]]\n\n## Marks\n\n- [[Lessons/no]]\n`;
+    expect(parsed(text).sources).toEqual(['Lessons/a.md', 'Lessons/b.md', 'Lessons/c.md', 'Lessons/v1.2.md', 'Lessons/d.md.md', 'Lessons/e.canvas', 'Lessons/f.base']);
     expect(parsed(text.replace('level: 1', 'level: 0')).sources).toEqual([]);
   });
 });
@@ -237,7 +237,7 @@ describe('linksBack', () => {
     ['Lessons/a.md', true],
     ['Lessons/v1.2.md', true],
     ['C#/a.md', false],
-    ['Lessons/a.md.md', false],
+    ['Lessons/a.md.md', true],
     ['Lessons/a.MD', true],
     ['Lessons/a]b.md', false],
   ])('is right for %s', (path, expected) => {

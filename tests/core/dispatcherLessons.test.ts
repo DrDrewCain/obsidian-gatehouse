@@ -168,11 +168,11 @@ describe('lessons.remember', () => {
     { name: 'a source that is too large', params: { title: 'x', statement: 'S', sources: ['Lessons/a.md', 'Lessons/large.md'] }, code: 'CONFLICT' },
     { name: 'a retired source', params: { title: 'x', statement: 'S', sources: ['Lessons/a.md', 'Lessons/retired.md'] }, code: 'CONFLICT' },
     { name: 'sources of two levels', params: { title: 'x', statement: 'S', sources: ['Lessons/a.md', 'Lessons/wide.md'] }, code: 'CONFLICT' },
-    { name: 'a source whose link would lead elsewhere', params: { title: 'x', statement: 'S', sources: ['Lessons/a.md', 'Lessons/c.md.md'] }, code: 'CONFLICT' },
+    { name: 'a source whose link would lead elsewhere', params: { title: 'x', statement: 'S', sources: ['Lessons/a.md', 'Lessons/C#/c.md'] }, code: 'CONFLICT' },
   ])('refuses $name with $code and writes nothing', async ({ params, code }) => {
     const notes = {
       'Lessons/a.md': lesson(),
-      'Lessons/c.md.md': lesson(),
+      'Lessons/C#/c.md': lesson(),
       'Lessons/note.md': NOTE,
       'Lessons/large.md': `${lesson()}${'x'.repeat(LIMITS.maxNoteBytes)}`,
       'Lessons/retired.md': lesson().replace('retired: false', 'retired: true'),
@@ -190,6 +190,15 @@ describe('lessons.remember', () => {
     const handled = await world.handle('lessons.remember', { title: 'Wide', statement: 'S', sources: ['Lessons/b.md', 'Lessons/a.md'] });
     expect(valueOf(handled)['level']).toBe(1);
     expect(contentOf(world, 'Lessons/Wide.md')).toBe(lesson({ title: 'Wide', statement: 'S', level: 1, by: CLIENT, session: sessionOf(CLIENT), sources: ['Lessons/b.md', 'Lessons/a.md'] }));
+  });
+
+  it('folds a lesson whose title ends in .md into a wider one, which then stands for it', async () => {
+    const world = createWorld({ notes: { 'Lessons/a.md': lesson() } });
+    const narrow = 'Lessons/Edit CLAUDE.md.md';
+    expect(valueOf(await world.handle('lessons.remember', { title: 'Edit CLAUDE.md', statement: 'Alpha.' }))['path']).toBe(narrow);
+    expect(codeOf(await world.handle('lessons.remember', { title: 'Wide', statement: 'Alpha.', sources: ['Lessons/a.md', narrow] }))).toBeNull();
+    expect(contentOf(world, 'Lessons/Wide.md')).toContain(`- [[Lessons/a.md]]\n- [[${narrow}]]\n`);
+    expect(listOf(await recall(world), 'lessons')).toMatchObject([{ path: 'Lessons/Wide.md', sources: ['Lessons/a.md', narrow] }]);
   });
 
   it('is refused where the person protects the folder', async () => {
