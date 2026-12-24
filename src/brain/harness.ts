@@ -1,5 +1,5 @@
 import { buildGraph } from './graph';
-import { CLAUDE, CODEX, LOOP_MS, NEW_LESSON, sampleVault, sessionFor } from './sample';
+import { CLAUDE, CODEX, LOOP_MS, readSize, sampleVault, sessionFor } from './sample';
 import type { Act, Beat } from './sample';
 import { createBrainView } from './view';
 import type { BrainView } from './view';
@@ -7,6 +7,7 @@ import type { BrainView } from './view';
 const TICK_MS = 16;
 const TICK_MAX_MS = 100;
 const NOTE_SHOWN_MS = 2600;
+const READOUT_MS = 500;
 
 const colourOf = (name: string): number => Math.max(0, [CLAUDE, CODEX].indexOf(name));
 
@@ -18,14 +19,8 @@ const perform = (view: BrainView, act: Act): void => {
     case 'clients':
       view.setClients(act.names);
       return;
-    case 'reveal':
-      view.reveal(act.path);
-      return;
-    case 'conceal':
-      view.conceal(act.path);
-      return;
-    case 'weigh':
-      view.weigh(act.path, act.weight);
+    case 'graph':
+      view.setGraph(buildGraph(act.vault));
   }
 };
 
@@ -35,21 +30,23 @@ const start = (host: HTMLElement, notice: HTMLElement): void => {
     notice.hidden = false;
   };
   window.addEventListener('error', (event) => say(event.message));
-  const graph = buildGraph(sampleVault());
+  const vault = sampleVault(readSize(window.location.search));
   let hideAt = Number.POSITIVE_INFINITY;
+  let measuring = false;
+  let measuredAt = 0;
   const view = createBrainView({
     host,
-    graph,
+    graph: buildGraph(vault),
     colourOf,
-    concealed: [NEW_LESSON],
     onOpen: (id) => {
+      measuring = false;
       say(id);
       hideAt = performance.now() + NOTE_SHOWN_MS;
     },
     onFault: say,
   });
   let loop = 0;
-  let beats: readonly Beat[] = sessionFor(graph, loop);
+  let beats: readonly Beat[] = sessionFor(vault, loop);
   let next = 0;
   let playhead = 0;
   let last = performance.now();
@@ -58,6 +55,10 @@ const start = (host: HTMLElement, notice: HTMLElement): void => {
     const now = performance.now();
     if (!document.hidden) playhead += Math.min(TICK_MAX_MS, now - last);
     last = now;
+    if (measuring && now - measuredAt >= READOUT_MS) {
+      measuredAt = now;
+      say(view.readout());
+    }
     if (now > hideAt) {
       notice.hidden = true;
       hideAt = Number.POSITIVE_INFINITY;
@@ -68,7 +69,7 @@ const start = (host: HTMLElement, notice: HTMLElement): void => {
     }
     if (playhead < LOOP_MS) return;
     loop += 1;
-    beats = sessionFor(graph, loop);
+    beats = sessionFor(vault, loop);
     next = 0;
     playhead = 0;
   };
@@ -80,9 +81,11 @@ const start = (host: HTMLElement, notice: HTMLElement): void => {
     view.dispose();
   });
   window.addEventListener('keydown', (event) => {
-    if (event.key !== 'd') return;
-    say(`${view.drawCalls()} draw calls a frame`);
-    hideAt = performance.now() + NOTE_SHOWN_MS;
+    if (event.key !== 'd' || event.repeat) return;
+    measuring = !measuring;
+    measuredAt = 0;
+    hideAt = Number.POSITIVE_INFINITY;
+    notice.hidden = !measuring;
   });
 };
 

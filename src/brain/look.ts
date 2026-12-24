@@ -7,7 +7,7 @@ const AGENT_HUES = ['#ff9d3c', '#2fd0ff', '#b77bff', '#8fe04a', '#ff74c4', '#ffe
 const PERSON_HUE = '#e4e9f5';
 const REFUSAL_HUE = '#ff2b2b';
 
-export const DEFAULT_BACKGROUND = '#05070d';
+export const BACKGROUND = '#05070d';
 
 const wrap = (index: number, length: number): number => ((Math.trunc(index) % length) + length) % length;
 

@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createActivity } from '../../src/brain/activity';
+import { changeStage, openStage } from '../../src/brain/change';
 import { buildGraph, indexOfPath } from '../../src/brain/graph';
-import { LOOP_MS, NEW_LESSON, sampleVault, sessionFor } from '../../src/brain/sample';
+import { LOOP_MS, NEW_LESSON, readSize, sampleVault, sessionFor, withNewLesson } from '../../src/brain/sample';
 import type { Act } from '../../src/brain/sample';
 
-const graph = buildGraph(sampleVault());
+const vault = sampleVault();
+const graph = buildGraph(vault);
+const fullGraph = buildGraph(withNewLesson(vault, 0.1));
 const notes = graph.nodes.filter((node) => node.kind === 'note');
-const lessons = graph.nodes.filter((node) => node.kind === 'lesson');
-const loops = [0, 1, 2, 3].map((loop) => sessionFor(graph, loop));
+const lessons = fullGraph.nodes.filter((node) => node.kind === 'lesson');
+const loops = [0, 1, 2, 3].map((loop) => sessionFor(vault, loop));
 
 const eventsOf = (loop: number) => (loops[loop] ?? []).flatMap(({ act }) => (act.kind === 'event' ? [act.event] : []));
 
@@ -31,9 +34,9 @@ describe('the sample vault', () => {
   });
 
   it('joins every lesson to a source on the level below it', () => {
-    for (const [index, lesson] of graph.nodes.entries()) {
+    for (const [index, lesson] of fullGraph.nodes.entries()) {
       if (lesson.kind !== 'lesson') continue;
-      const sources = graph.links.flatMap(({ source, target }) => (source === index ? [graph.nodes[target]] : []));
+      const sources = fullGraph.links.flatMap(({ source, target }) => (source === index ? [fullGraph.nodes[target]] : []));
       const fits = sources.filter((node) => (lesson.level === 0 ? node?.kind === 'note' : node?.kind === 'lesson' && node.level === lesson.level - 1));
       expect(fits.length).toBeGreaterThanOrEqual(2);
     }
@@ -55,7 +58,7 @@ describe('the scripted session', () => {
 
   it('names only notes that are in the vault', () => {
     for (const event of loops.flatMap((_, loop) => eventsOf(loop))) {
-      if (event.path !== null) expect(indexOfPath(graph, event.path)).not.toBeNull();
+      if (event.path !== null) expect(indexOfPath(fullGraph, event.path)).not.toBeNull();
     }
   });
 
@@ -68,9 +71,9 @@ describe('the scripted session', () => {
     expect(count('notes.replace') + count('notes.append')).toBeGreaterThanOrEqual(3);
     expect(results.filter(({ ok }) => !ok)).toHaveLength(1);
     expect(results.filter(({ origin }) => origin === 'person').map(({ method }) => method)).toEqual(['changes.undo']);
-    const kinds = (loops[0] ?? []).map(({ act }) => act.kind);
-    expect(kinds.indexOf('reveal')).toBeLessThan(kinds.indexOf('weigh'));
-    expect(indexOfPath(graph, NEW_LESSON)).not.toBeNull();
+    const weights = (loops[0] ?? []).flatMap(({ act }) => (act.kind === 'graph' ? [act.vault.nodes.find(({ id }) => id === NEW_LESSON)] : []));
+    expect(weights).toMatchObject([{ weight: 0.1 }, { weight: 0.9 }, undefined]);
+    expect(indexOfPath(graph, NEW_LESSON)).toBeNull();
   });
 
   it('does not repeat itself from one loop to the next', () => {
@@ -81,7 +84,13 @@ describe('the scripted session', () => {
   it('plays through the activity in range and comes to rest before the loop starts again', () => {
     const time = { now: 0 };
     const activity = createActivity({ graph, colourOf: (name) => (name === 'codex' ? 1 : 0), clock: () => time.now });
+    let stage = openStage(graph);
     const apply = (act: Act): void => {
+      if (act.kind === 'graph') {
+        const change = changeStage(stage, buildGraph(act.vault));
+        activity.rebase(change);
+        stage = change;
+      }
       if (act.kind === 'event') activity.push(act.event);
       if (act.kind === 'clients') activity.setClients(act.names);
     };
@@ -102,5 +111,63 @@ describe('the scripted session', () => {
       expect(waiting).toEqual([]);
       expect(activity.frame(time.now).resting).toBe(true);
     }
+  });
+
+  it('takes the spark to the lesson it writes', () => {
+    const time = { now: 0 };
+    const activity = createActivity({ graph, colourOf: (name) => (name === 'codex' ? 1 : 0), clock: () => time.now });
+    let stage = openStage(graph);
+    let visited = false;
+    for (const { at, act } of loops[0] ?? []) {
+      time.now = at;
+      if (act.kind === 'event') activity.push(act.event);
+      if (act.kind !== 'graph') continue;
+      const change = changeStage(stage, buildGraph(act.vault));
+      activity.rebase(change);
+      stage = change;
+      const lesson = indexOfPath(stage.graph, NEW_LESSON);
+      visited ||= lesson !== null && activity.frame(at + 30).agents.items.some(({ to }) => to === lesson);
+    }
+    expect(visited).toBe(true);
+  });
+});
+
+describe('a larger sample vault', () => {
+  it.each([[5000, 20_000], [100, 100], [10_000, 50_000], [400, 1000]])('has %s notes and %s links', (noteCount, linkCount) => {
+    const large = buildGraph(sampleVault({ notes: noteCount, links: linkCount }));
+    expect(large.nodes.filter(({ kind }) => kind === 'note')).toHaveLength(noteCount);
+    expect(large.links).toHaveLength(linkCount);
+    expect(new Set(large.nodes.map(({ group }) => group)).size).toBe(7);
+  });
+
+  it('is linked in the same kind: hubs, near neighbours, mostly inside a folder', () => {
+    const large = buildGraph(sampleVault({ notes: 5000, links: 20_000 }));
+    const inside = large.links.filter(({ source, target }) => large.nodes[source]?.group === large.nodes[target]?.group).length;
+    expect(inside / large.links.length).toBeGreaterThan(0.7);
+    const middle = [...large.degree].sort((left, right) => left - right)[2500] ?? 0;
+    expect(Math.max(...large.degree)).toBeGreaterThan(middle * 15);
+  });
+
+  it('plays the same session', () => {
+    const large = sampleVault({ notes: 5000, links: 20_000 });
+    const largeGraph = buildGraph(withNewLesson(large, 0.1));
+    for (const { act } of sessionFor(large, 0)) {
+      if (act.kind === 'event' && act.event.path !== null) expect(indexOfPath(largeGraph, act.event.path)).not.toBeNull();
+    }
+  });
+
+  it.each([
+    ['', {}],
+    ['?notes=5000&links=20000', { notes: 5000, links: 20_000 }],
+    ['?notes=5000', { notes: 5000 }],
+    ['?links=900', { links: 900 }],
+    ['?notes=1000000&links=1000000', { notes: 10_000, links: 50_000 }],
+    ['?notes=100&links=50000', { notes: 100, links: 2000 }],
+    ['?notes=1&links=1', { notes: 100, links: 100 }],
+    ['?notes=12.5&links=-4', {}],
+    ['?notes=many&links=1e9', {}],
+    ['?notes=&links=0x10', {}],
+  ])('reads the size from the address %s', (address, size) => {
+    expect(readSize(address)).toEqual(size);
   });
 });

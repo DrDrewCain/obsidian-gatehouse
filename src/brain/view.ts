@@ -1,10 +1,13 @@
 import type { LiveEvent } from '../core/events';
 import { createActivity } from './activity';
+import { changeStage, hasLeaving, openStage, pruneStage } from './change';
+import type { Rename, StageChange } from './change';
 import { smooth } from './ease';
-import { indexOfPath } from './graph';
+import { createFrameMeter, readoutOf } from './frameMeter';
 import type { BrainGraph } from './graph';
+import { createGrowth } from './growth';
 import { createLayout } from './layout';
-import { DEFAULT_BACKGROUND } from './look';
+import { BACKGROUND } from './look';
 import { createOverlay } from './overlay';
 import { createScene } from './scene';
 
@@ -14,16 +17,13 @@ export type BrainViewOptions = {
   readonly colourOf: (name: string) => number;
   readonly onOpen: (id: string) => void;
   readonly onFault: (message: string) => void;
-  readonly concealed?: readonly string[];
 };
 
 export type BrainView = {
   readonly push: (event: LiveEvent) => void;
   readonly setClients: (names: readonly string[]) => void;
-  readonly reveal: (path: string) => void;
-  readonly conceal: (path: string) => void;
-  readonly weigh: (path: string, weight: number) => void;
-  readonly drawCalls: () => number;
+  readonly setGraph: (next: BrainGraph, renamed?: readonly Rename[]) => void;
+  readonly readout: () => string;
   readonly dispose: () => void;
 };
 
@@ -35,25 +35,27 @@ const FADE_IN_SECONDS = 1.6;
 
 const titleOf = (id: string): string => id.slice(id.lastIndexOf('/') + 1).replace(/\.md$/u, '');
 
-export const createBrainView = ({ host, graph, colourOf, onOpen, onFault, concealed = [] }: BrainViewOptions): BrainView => {
+export const createBrainView = ({ host, graph, colourOf, onOpen, onFault }: BrainViewOptions): BrainView => {
   const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const canvas = document.createElement('canvas');
   Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%' });
   host.style.position = 'relative';
   host.style.overflow = 'hidden';
-  host.style.backgroundColor = `var(--brain-background, ${DEFAULT_BACKGROUND})`;
+  host.style.backgroundColor = BACKGROUND;
   host.append(canvas);
 
   const clock = (): number => performance.now();
+  let stage = openStage(graph);
+  const meter = createFrameMeter();
   const layout = createLayout(graph);
+  const growth = createGrowth(stage);
   const activity = createActivity({ graph, colourOf, clock, still: lessMotion.matches });
   const scene = createScene({
     canvas,
-    graph,
-    background: getComputedStyle(host).backgroundColor,
+    stage,
     still: lessMotion.matches,
     onPick: (node) => {
-      const id = graph.nodes[node]?.id;
+      const id = stage.graph.nodes[node]?.id;
       if (id !== undefined) onOpen(id);
     },
     onFault,
@@ -65,10 +67,19 @@ export const createBrainView = ({ host, graph, colourOf, onOpen, onFault, concea
   let last = clock();
   let owed = 0;
   let shownFor = 0;
+  let resumed = true;
 
-  const withNode = (path: string, use: (node: number) => void): void => {
-    const node = indexOfPath(graph, path);
-    if (node !== null) use(node);
+  const take = (change: StageChange): void => {
+    stage = change;
+    layout.rebase(change);
+    activity.rebase(change);
+    growth.rebase(change);
+    scene.rebase(change, layout.positions);
+  };
+
+  const setGraph = (next: BrainGraph, renamed?: readonly Rename[]): void => {
+    take(changeStage(stage, next, renamed));
+    if (waiting === null && hasLeaving(stage)) take(pruneStage(stage));
   };
 
   const unfold = (seconds: number): void => {
@@ -89,14 +100,19 @@ export const createBrainView = ({ host, graph, colourOf, onOpen, onFault, concea
     waiting = null;
     const now = clock();
     const seconds = Math.min(FRAME_SECONDS_MAX, Math.max(0, (now - last) / 1000));
+    if (!resumed) meter.add(now - last);
+    resumed = false;
     last = now;
     unfold(seconds);
+    growth.step(seconds, !lessMotion.matches || layout.settled());
+    if (hasLeaving(stage) && growth.spent()) take(pruneStage(stage));
     if (!lessMotion.matches || layout.settled()) shownFor += seconds;
     const brain = activity.frame(now);
-    scene.draw({ brain, positions: layout.positions, exposure: smooth(shownFor / FADE_IN_SECONDS), now, seconds });
+    const positions = lessMotion.matches && !layout.settled() ? null : layout.positions;
+    scene.draw({ brain, positions, growth, exposure: smooth(shownFor / FADE_IN_SECONDS), now, seconds });
     overlay.showAgents(brain.agents);
     const hovered = scene.hovered();
-    const node = hovered === null ? undefined : graph.nodes[hovered];
+    const node = hovered === null ? undefined : stage.graph.nodes[hovered];
     overlay.showLabel(node === undefined ? null : titleOf(node.id), hovered === null ? null : scene.spotOf(hovered));
     schedule();
   };
@@ -107,7 +123,10 @@ export const createBrainView = ({ host, graph, colourOf, onOpen, onFault, concea
 
   const pauseOrResume = (): void => {
     if (onScreen && !document.hidden) {
-      if (waiting === null) last = clock();
+      if (waiting === null) {
+        last = clock();
+        resumed = true;
+      }
       schedule();
       return;
     }
@@ -129,7 +148,6 @@ export const createBrainView = ({ host, graph, colourOf, onOpen, onFault, concea
     onScreen = entries.at(-1)?.isIntersecting ?? onScreen;
     pauseOrResume();
   });
-  for (const path of concealed) withNode(path, (node) => scene.present(node, false));
   sizes.observe(host);
   sight.observe(canvas);
   document.addEventListener('visibilitychange', pauseOrResume, { signal: listening.signal });
@@ -141,10 +159,8 @@ export const createBrainView = ({ host, graph, colourOf, onOpen, onFault, concea
   return {
     push: activity.push,
     setClients: activity.setClients,
-    reveal: (path) => withNode(path, (node) => scene.present(node, true)),
-    conceal: (path) => withNode(path, (node) => scene.present(node, false)),
-    weigh: (path, weight) => withNode(path, (node) => scene.weigh(node, weight)),
-    drawCalls: scene.drawCalls,
+    setGraph,
+    readout: () => readoutOf({ notes: stage.living, links: stage.livingLinks, drawCalls: scene.drawCalls(), times: meter.read() }),
     dispose: () => {
       onScreen = false;
       pauseOrResume();

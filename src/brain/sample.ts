@@ -1,6 +1,6 @@
 import type { LiveEvent, Origin, RequestEvent } from '../core/events';
 import { PERSON } from '../core/events';
-import { neighboursOf } from './graph';
+import { buildGraph, neighboursOf } from './graph';
 import type { BrainGraph, GraphInput, LinkInput, NodeInput } from './graph';
 
 export const CLAUDE = 'claude-code';
@@ -11,9 +11,7 @@ export const NEW_LESSON = 'Lessons/Read the whole note before replacing a line.m
 export type Act =
   | { readonly kind: 'event'; readonly event: LiveEvent }
   | { readonly kind: 'clients'; readonly names: readonly string[] }
-  | { readonly kind: 'reveal'; readonly path: string }
-  | { readonly kind: 'conceal'; readonly path: string }
-  | { readonly kind: 'weigh'; readonly path: string; readonly weight: number };
+  | { readonly kind: 'graph'; readonly vault: GraphInput };
 
 export type Beat = { readonly at: number; readonly act: Act };
 
@@ -92,7 +90,9 @@ const createRoll = (seed: number): Roll => {
 const pickFrom = (items: readonly string[], roll: Roll): string => items[Math.floor(roll() * items.length)] ?? '';
 
 const notesIn = ({ name, hub, size, subjects, forms }: Folder): readonly string[] => {
-  const titles = subjects.flatMap((subject) => forms.map((form) => `${name}/${subject}, ${form}.md`));
+  const rounds = Math.ceil(size / (subjects.length * forms.length));
+  const titles = Array.from({ length: rounds }, (_, round) => (round === 0 ? '' : ` ${round + 1}`)).flatMap((ending) =>
+    subjects.flatMap((subject) => forms.map((form) => `${name}/${subject}, ${form}${ending}.md`)));
   return [`${name}/${hub}.md`, ...titles.slice(0, size - 1)];
 };
 
@@ -124,34 +124,87 @@ const sourcesFor = (titles: readonly string[], sources: readonly string[], roll:
 const lessonsAt = (titles: readonly string[], level: number, base: number, roll: Roll): readonly NodeInput[] =>
   titles.map((title) => ({ kind: 'lesson', id: lessonPath(title), level, weight: base + roll() * 0.45 }));
 
-export const sampleVault = (): GraphInput => {
+export type VaultSize = { readonly notes?: number; readonly links?: number };
+
+const NOTES_USUAL = 400;
+const NOTES_LEAST = 100;
+const NOTES_MOST = 10_000;
+const LINKS_LEAST = 100;
+const LINKS_MOST = 50_000;
+const LINKS_PER_NOTE_MOST = 20;
+const NEARBY = 24;
+
+const wholeNumber = (text: string | null): number | null => (text !== null && /^\d{1,9}$/u.test(text) ? Number(text) : null);
+
+const within = (value: number, least: number, most: number): number => Math.min(most, Math.max(least, value));
+
+export const readSize = (address: string): VaultSize => {
+  const asked = new URLSearchParams(address);
+  const notes = wholeNumber(asked.get('notes'));
+  const links = wholeNumber(asked.get('links'));
+  const kept = notes === null ? null : within(notes, NOTES_LEAST, NOTES_MOST);
+  const most = Math.min(LINKS_MOST, (kept ?? NOTES_USUAL) * LINKS_PER_NOTE_MOST);
+  return { ...(kept === null ? {} : { notes: kept }), ...(links === null ? {} : { links: within(links, LINKS_LEAST, most) }) };
+};
+
+const foldersFor = (notes: number): readonly Folder[] => {
+  const sizes = FOLDERS.map(({ size }) => Math.round((size * notes) / NOTES_USUAL));
+  const spare = notes - sizes.reduce((sum, size) => sum + size, 0);
+  return FOLDERS.map((folder, index) => ({ ...folder, size: (sizes[index] ?? 0) + (index === 0 ? spare : 0) }));
+};
+
+const uniqueLinks = (links: readonly LinkInput[]): readonly LinkInput[] => {
+  const byPair = new Map<string, LinkInput>();
+  for (const link of links) {
+    const pair = link.from < link.to ? `${link.from}\n${link.to}` : `${link.to}\n${link.from}`;
+    if (link.from !== link.to && !byPair.has(pair)) byPair.set(pair, link);
+  }
+  return [...byPair.values()];
+};
+
+const anotherLink = (folders: readonly (readonly string[])[], notes: readonly string[], roll: Roll): LinkInput => {
+  const paths = folders[Math.floor(roll() * folders.length)] ?? notes;
+  const place = Math.floor(roll() * paths.length);
+  const near = paths[(place + 1 + Math.floor(roll() * NEARBY)) % paths.length] ?? '';
+  const chance = roll();
+  const to = chance < 0.08 ? paths[0] ?? '' : chance < 0.75 ? near : chance < 0.88 ? pickFrom(paths, roll) : pickFrom(notes, roll);
+  return { from: paths[place] ?? '', to };
+};
+
+const linksToCount = (links: readonly LinkInput[], wanted: number, another: () => LinkInput): readonly LinkInput[] => {
+  let kept = uniqueLinks(links);
+  while (kept.length < wanted) kept = uniqueLinks([...kept, ...Array.from({ length: wanted - kept.length }, another)]);
+  return kept.filter((_, index) => Math.floor(((index + 1) * wanted) / kept.length) > Math.floor((index * wanted) / kept.length));
+};
+
+export const sampleVault = ({ notes: noteCount = NOTES_USUAL, links: linkCount }: VaultSize = {}): GraphInput => {
   const roll = createRoll(11);
-  const folders = FOLDERS.map(notesIn);
+  const folders = foldersFor(noteCount).map(notesIn);
   const notes = folders.flat();
-  const across = Array.from({ length: 58 }, (): LinkInput => ({ from: pickFrom(notes, roll), to: pickFrom(notes, roll) }));
+  const across = Array.from({ length: Math.round((58 * noteCount) / NOTES_USUAL) }, (): LinkInput => ({ from: pickFrom(notes, roll), to: pickFrom(notes, roll) }));
   const hubs = FOLDERS.map(({ name, hub }) => `${name}/${hub}.md`);
   const between = hubs.slice(1).map((from): LinkInput => ({ from, to: hubs[0] ?? '' }));
   const first = [...FIRST_LESSONS];
-  return {
-    nodes: [
-      ...notes.map((id): NodeInput => ({ kind: 'note', id })),
-      ...lessonsAt(first, 0, 0.15, roll),
-      { kind: 'lesson', id: NEW_LESSON, level: 0, weight: 0.1 },
-      ...lessonsAt(SECOND_LESSONS, 1, 0.35, roll),
-      ...lessonsAt(THIRD_LESSONS, 2, 0.55, roll),
-    ],
-    links: [
-      ...folders.flatMap((paths) => linksIn(paths, roll)),
-      ...across,
-      ...between,
-      ...sourcesFor(first, notes, roll),
-      { from: NEW_LESSON, to: 'Projects/Harbour, plan.md' },
-      { from: NEW_LESSON, to: 'Projects/Harbour, decisions.md' },
-      ...sourcesFor(SECOND_LESSONS, first.map(lessonPath), roll),
-      ...sourcesFor(THIRD_LESSONS, SECOND_LESSONS.map(lessonPath), roll),
-    ],
-  };
+  const nodes: readonly NodeInput[] = [
+    ...notes.map((id): NodeInput => ({ kind: 'note', id })),
+    ...lessonsAt(first, 0, 0.15, roll),
+    ...lessonsAt(SECOND_LESSONS, 1, 0.35, roll),
+    ...lessonsAt(THIRD_LESSONS, 2, 0.55, roll),
+  ];
+  const noteLinks = [...folders.flatMap((paths) => linksIn(paths, roll)), ...across, ...between];
+  const lessonLinks = uniqueLinks([
+    ...sourcesFor(first, notes, roll),
+    ...sourcesFor(SECOND_LESSONS, first.map(lessonPath), roll),
+    ...sourcesFor(THIRD_LESSONS, SECOND_LESSONS.map(lessonPath), roll),
+  ]);
+  if (linkCount === undefined) return { nodes, links: [...noteLinks, ...lessonLinks] };
+  return { nodes, links: [...linksToCount(noteLinks, linkCount - lessonLinks.length, () => anotherLink(folders, notes, roll)), ...lessonLinks] };
 };
+
+export const withNewLesson = ({ nodes, links }: GraphInput, weight: number): GraphInput => ({
+  nodes: [...nodes, { kind: 'lesson', id: NEW_LESSON, level: 0, weight }],
+  links: [...links, { from: NEW_LESSON, to: 'Projects/Harbour, plan.md' }, { from: NEW_LESSON, to: 'Projects/Harbour, decisions.md' }],
+});
 
 type Call = {
   readonly at: number;
@@ -194,7 +247,8 @@ const startIn = (graph: BrainGraph, group: string, roll: Roll): number => {
   return inside[Math.floor(roll() * inside.length)] ?? 0;
 };
 
-export const sessionFor = (graph: BrainGraph, loop: number): readonly Beat[] => {
+export const sessionFor = (vault: GraphInput, loop: number): readonly Beat[] => {
+  const graph = buildGraph(vault);
   const roll = createRoll(101 + loop * 7);
   const groups = FOLDERS.map(({ name }) => name);
   const claudeGroup = groups[loop % groups.length] ?? '';
@@ -222,7 +276,7 @@ export const sessionFor = (graph: BrainGraph, loop: number): readonly Beat[] => 
     ...byClaude(29_200, 'notes.read', 'Projects/Harbour, plan.md'),
     ...byClaude(30_900, 'notes.read', 'Projects/Harbour, decisions.md'),
     ...byClaude(32_800, 'notes.create', NEW_LESSON),
-    { at: 33_300, act: { kind: 'reveal', path: NEW_LESSON } },
+    { at: 32_810, act: { kind: 'graph', vault: withNewLesson(vault, 0.1) } },
     ...byCodex(35_600, 'notes.read', codex[3]),
     ...byClaude(37_000, 'notes.read', claude[4]),
     ...byCodex(38_000, 'notes.read', NEW_LESSON),
@@ -232,11 +286,10 @@ export const sessionFor = (graph: BrainGraph, loop: number): readonly Beat[] => 
     ...byCodex(40_600, 'notes.append', codex[4]),
     ...byClaude(41_300, 'notes.append', claude[8]),
     ...byCodex(43_400, 'notes.setProperty', NEW_LESSON),
-    { at: 44_300, act: { kind: 'weigh', path: NEW_LESSON, weight: 0.9 } },
+    { at: 44_300, act: { kind: 'graph', vault: withNewLesson(vault, 0.9) } },
     { at: 49_000, act: { kind: 'clients', names: [CLAUDE] } },
     { at: 50_600, act: { kind: 'clients', names: [] } },
-    { at: 54_500, act: { kind: 'conceal', path: NEW_LESSON } },
-    { at: 57_500, act: { kind: 'weigh', path: NEW_LESSON, weight: 0.1 } },
+    { at: 54_500, act: { kind: 'graph', vault } },
   ];
   return [...beats].sort((left, right) => left.at - right.at);
 };

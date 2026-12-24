@@ -82,6 +82,7 @@ void main() {
 
 export const LINK_VERTEX = `
 attribute vec2 ends;
+attribute float grown;
 ${LOOKUP}
 ${DISTANCE}
 uniform float uLight;
@@ -111,7 +112,7 @@ void main() {
   float fromPull = from.w * back * back;
   float toPull = to.w * along * along;
   vec3 live = texelFetch(uGlow, near, 0).rgb * fromPull + texelFetch(uGlow, far, 0).rgb * toPull;
-  vLight = (tone * light + live * 0.3) * fadeAt(-seen.z) * min(fromState.x, toState.x);
+  vLight = (tone * light + live * 0.3) * fadeAt(-seen.z) * min(fromState.x, toState.x) * grown;
 }
 `;
 
