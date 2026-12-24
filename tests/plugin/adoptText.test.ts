@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Lesson } from '../../src/core/lessons';
 import { parseLesson } from '../../src/core/lessons';
-import { adoptionLines, unadoptedNotes } from '../../src/plugin/adoptText';
+import { adoptionLines, goneText, unadoptedNotes } from '../../src/plugin/adoptText';
 import { LIMITS } from '../../src/shared/protocol';
 import { createWorld } from '../core/dispatcherWorld';
 
@@ -105,5 +105,15 @@ describe('the line about notes that are not adopted', () => {
   ])('says at least for $count when the count stopped early', ({ count, starts }) => {
     const texts = unadoptedNotes({ count, isWhole: false }).map(({ text }) => text);
     expect(texts.map((text, index) => text.slice(0, starts[index]?.length))).toEqual(starts);
+  });
+});
+
+describe('the line about adopted lessons whose note is gone', () => {
+  it.each([
+    { count: 0, text: null },
+    { count: 1, text: '1 adopted lesson has no note any more.' },
+    { count: 2, text: '2 adopted lessons have no note any more.' },
+  ])('is "$text" for $count', ({ count, text }) => {
+    expect(goneText(count)).toBe(text);
   });
 });

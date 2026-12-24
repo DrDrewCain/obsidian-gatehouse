@@ -533,6 +533,10 @@ export class Workspace {
     this.#vault = vault;
   }
 
+  get layoutReady(): boolean {
+    return this.#store.layoutReady;
+  }
+
   getLeaf(newLeaf?: boolean | 'tab' | 'split' | 'window'): WorkspaceLeaf {
     record(this.#store, 'getLeaf', null, JSON.stringify(newLeaf ?? null));
     const { activeLeaf } = this.#store;

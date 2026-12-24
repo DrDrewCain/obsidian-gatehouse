@@ -3,7 +3,7 @@ import type { App, Plugin, TextAreaComponent, TextComponent } from 'obsidian';
 import type { Unadopted } from '../core/dispatcher';
 import { LEVELS } from '../shared/protocol';
 import type { Level } from '../shared/protocol';
-import { unadoptedNotes } from './adoptText';
+import { goneText, unadoptedNotes } from './adoptText';
 import { visible } from './describe';
 import { parseFolder, parseList } from './settings';
 import type { GatehouseSettings, SettingsList } from './settings';
@@ -18,6 +18,8 @@ export type SettingsTabDeps = {
   readonly setLessonsFolder: (folder: string) => Promise<void>;
   readonly acceptsLessonsFolder: (folder: string) => boolean;
   readonly unadoptedLessons: () => Promise<Unadopted>;
+  readonly goneLessons: () => number;
+  readonly forgetGoneLessons: () => Promise<void>;
   readonly listContext: () => ListContext;
   readonly command: () => string;
   readonly clientConfig: () => string;
@@ -38,6 +40,7 @@ const LESSONS_SENTENCE =
   'Agents keep what they learn here, one note per lesson. Only the lesson tools can change these notes. Leave it empty to switch lessons off.';
 const SCOPE_SENTENCE = 'Claude Code adds this for the project folder you run it in. Put --scope user after add to have it in every project.';
 const LEVEL_FIRST = 'Choose Read or Edit first. The launcher is written when the bridge starts.';
+const FORGET = 'Forget them';
 const COPY = 'Copy';
 const COPIED = 'Copied';
 
@@ -77,6 +80,7 @@ export class GatehouseSettingsTab extends PluginSettingTab {
     this.#drawLevel(containerEl, () => this.#drawConnect(connect));
     for (const box of LIST_BOXES) this.#drawList(containerEl, box);
     this.#drawLessonsFolder(containerEl);
+    this.#drawGone(append(containerEl, 'div', 'gatehouse-forget'));
     new Setting(containerEl).setName('Connect an agent').setHeading();
     containerEl.append(connect);
     this.#drawConnect(connect);
@@ -183,6 +187,21 @@ export class GatehouseSettingsTab extends PluginSettingTab {
       });
     });
     showNotes(lessonsFolder);
+  }
+
+  #drawGone(region: HTMLElement): void {
+    region.replaceChildren();
+    const text = goneText(this.#deps.goneLessons());
+    if (text === null) return;
+    new Setting(region).setName(text).addButton((button) => button.setButtonText(FORGET).onClick(() => this.#forget(region).catch(() => undefined)));
+  }
+
+  async #forget(region: HTMLElement): Promise<void> {
+    try {
+      await this.#deps.forgetGoneLessons();
+    } finally {
+      this.#drawGone(region);
+    }
   }
 
   #drawCopyable(container: HTMLElement, name: string, description: string, text: string): void {

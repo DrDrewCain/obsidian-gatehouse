@@ -60,3 +60,8 @@ const countedText = (count: number, atLeast: string): string =>
 
 export const unadoptedNotes = ({ count, isWhole }: Unadopted): readonly ListNote[] =>
   count === 0 ? [] : [{ text: `${countedText(count, isWhole ? '' : 'At least ')} ${HOW_TO_ADOPT}`, entries: [] }];
+
+export const goneText = (count: number): string | null => {
+  if (count === 0) return null;
+  return count === 1 ? '1 adopted lesson has no note any more.' : `${count} adopted lessons have no note any more.`;
+};

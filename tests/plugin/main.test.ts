@@ -229,25 +229,51 @@ describe('the adopted lessons', () => {
     expect(world.controls.savedData()).toEqual([]);
   });
 
-  it('lose the entries whose notes are gone once the layout is ready', async () => {
-    const world = await load(['Lessons/gone.md', PATH, 'Lessons']);
-    expect(world.controls.savedData()).toEqual([{ ...STORED, level: 'edit', adoptedLessons: [PATH] }]);
-    world.controls.addNote('Lessons/gone.md', LESSON);
-    expect(await recalled(world)).toMatchObject({ lessons: [{ path: PATH }] });
-  });
-
-  it('keep the entry of a note whose name the app holds in decomposed form', async () => {
-    const world = await load(['Lessons/\u00e9.md'], ({ controls }) => controls.addNote('Lessons/e\u0301.md', LESSON));
+  it('lose nothing at load when notes are missing, and are given again once the notes are there', async () => {
+    const world = await load(['Lessons/late.md', PATH]);
     expect(world.controls.savedData()).toEqual([]);
+    world.controls.addNote('Lessons/late.md', LESSON);
+    expect(await recalled(world)).toMatchObject({ lessons: [{ path: PATH }, { path: 'Lessons/late.md' }] });
   });
 
-  it('lose nothing when the plugin was unloaded before the layout', async () => {
+  const forgetPart = (tab: FakeElement): FakeElement => {
+    const [part, ...others] = tab.all('gatehouse-forget');
+    if (part === undefined || others.length > 0) throw new Error('not one part to forget in');
+    return part;
+  };
+
+  it('are forgotten by the button in the settings alone, and only those whose note is gone when it is pressed', async () => {
+    const world = await load(['Lessons/gone.md', 'Lessons/late.md', PATH, 'Lessons']);
+    const part = forgetPart(openTab(world));
+    const line = settingNamed(part, '3 adopted lessons have no note any more.');
+    expect(line.button?.text).toBe('Forget them');
+    expect(world.controls.savedData()).toEqual([]);
+    world.controls.addNote('Lessons/late.md', LESSON);
+    await line.button?.press();
+    expect(world.controls.savedData()).toEqual([{ ...STORED, level: 'edit', adoptedLessons: ['Lessons/late.md', PATH] }]);
+    expect(part.children).toEqual([]);
+  });
+
+  it('have no line in the settings when each has its note, in composed or decomposed form', async () => {
+    const world = await load([PATH, 'Lessons/\u00e9.md'], ({ controls }) => controls.addNote('Lessons/e\u0301.md', LESSON));
+    expect(forgetPart(openTab(world)).children).toEqual([]);
+  });
+
+  it('have no line in the settings before the layout is ready', async () => {
     const world = makeWorld('off');
-    world.controls.storeData({ level: 'off', adoptedLessons: ['Lessons/gone.md'] });
+    world.controls.storeData({ level: 'off', adoptedLessons: ['Lessons/late.md'] });
     await world.plugin.onload();
-    world.plugin.onunload();
+    expect(forgetPart(openTab(world)).children).toEqual([]);
     world.controls.readyLayout();
-    expect(world.controls.savedData()).toEqual([]);
+    expect(forgetPart(openTab(world)).children).toHaveLength(1);
+  });
+
+  it('are out of the settings with a notice when forgetting them cannot be saved', async () => {
+    const world = await load(['Lessons/gone.md'], ({ controls }) => controls.failSave());
+    const part = forgetPart(openTab(world));
+    takeNotices();
+    await settingNamed(part, '1 adopted lesson has no note any more.').button?.press();
+    expect([takeNotices(), part.children]).toEqual([[UNSAVED_NOTICE], []]);
   });
 
   it('are listened for only from the layout on, and until the plugin is unloaded', async () => {

@@ -16,7 +16,7 @@ import type { Result } from '../shared/result';
 import { launcherPathFor, runtimeDirIn } from '../transport/runtimeDir';
 import { createAdoptCommands } from './adoptCommands';
 import { ADOPT_NAME, DROP_NAME } from './adoptText';
-import { dropGone, followAdopted } from './adoptedEvents';
+import { followAdopted, goneLessons } from './adoptedEvents';
 import { BRAIN_VIEW_TYPE, BrainPane } from './brainPane';
 import { createBridge } from './bridge';
 import type { Bridge, BridgeState } from './bridge';
@@ -244,6 +244,8 @@ export default class GatehousePlugin extends Plugin {
       setLessonsFolder: (lessonsFolder) => this.#change(gate, { lessonsFolder }),
       acceptsLessonsFolder: (folder) => gate.lessonsFolderFrom(folder) !== null,
       unadoptedLessons: gate.dispatcher.unadopted,
+      goneLessons: () => goneLessons(this.app, gate.adopted).length,
+      forgetGoneLessons: () => gate.adopted.drop(goneLessons(this.app, gate.adopted)),
       listContext: () => ({ configDir: vault.configDir, folderPaths: vault.getAllFolders(false).map((folder) => folder.path) }),
       command: gate.bridge.launcherCommand,
       clientConfig: () => clientConfig(launcherPathFor(runtimeDirIn(homedir())), gate.vaultRoot),
@@ -281,7 +283,6 @@ export default class GatehousePlugin extends Plugin {
   async #start(gate: Gate): Promise<void> {
     if (this.#unloaded) return;
     this.#stopFollowing = followAdopted(this.app.vault, gate.adopted);
-    dropGone(this.app.vault, gate.adopted).catch(() => undefined);
     await this.#apply(gate);
   }
 

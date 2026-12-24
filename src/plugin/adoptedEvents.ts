@@ -1,11 +1,12 @@
-import type { Vault } from 'obsidian';
+import type { App, Vault } from 'obsidian';
 import type { AdoptedLessons } from '../core/adoption';
 
 const ignore = (): void => undefined;
 
-export const dropGone = async (vault: Vault, adopted: AdoptedLessons): Promise<void> => {
+export const goneLessons = ({ vault, workspace }: App, adopted: AdoptedLessons): readonly string[] => {
+  if (!workspace.layoutReady) return [];
   const present = new Set(vault.getFiles().map(({ path }) => path.normalize('NFC')));
-  await adopted.drop(adopted.paths().filter((path) => !present.has(path)));
+  return adopted.paths().filter((path) => !present.has(path));
 };
 
 export const followAdopted = (vault: Vault, adopted: AdoptedLessons): (() => void) => {
