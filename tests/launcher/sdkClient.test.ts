@@ -1,8 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { buildAll } from '../../build.mjs';
+import { afterEach, describe, expect, it } from 'vitest';
 import { BRIDGE_UNAVAILABLE_TEXT } from '../../src/launcher/tools';
 
 const TOOL_NAMES = [
@@ -44,10 +43,6 @@ const waitForExit = async (pid: number, deadline: number): Promise<void> => {
 
 describe('launcher with the official SDK client', () => {
   const cleanups: (() => Promise<void>)[] = [];
-
-  beforeAll(async () => {
-    await buildAll();
-  });
 
   afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
