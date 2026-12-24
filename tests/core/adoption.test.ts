@@ -86,6 +86,10 @@ describe('the adopted lessons', () => {
     expect(set.paths()).toEqual([]);
   });
 
+  it('are no more than one call can visit', () => {
+    expect(LIMITS.adoptedLessons).toBe(LIMITS.lessonMaxNotes);
+  });
+
   it('are full at the limit', async () => {
     const { set } = createWorld(Array.from({ length: LIMITS.adoptedLessons - 1 }, (_entry, index) => `${index}`));
     expect(set.isFull()).toBe(false);
