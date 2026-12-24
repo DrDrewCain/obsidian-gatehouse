@@ -40,6 +40,28 @@ export const LIMITS = {
   propertyTextMax: 1024,
   propertyListMax: 64,
   propertyListItemMax: 256,
+  lessonRecallDefault: 5,
+  lessonRecallMax: 20,
+  lessonStatementShown: 600,
+  lessonTitleMax: 120,
+  lessonStatementMax: 2000,
+  lessonEvidenceMax: 8000,
+  lessonSourcesMin: 2,
+  lessonSourcesMax: 12,
+  lessonNoteMax: 500,
+  lessonLevelMax: 9,
+  lessonReviewLevelDefault: 0,
+  lessonReviewLevelMax: 8,
+  lessonReviewDefault: 3,
+  lessonReviewMax: 10,
+  lessonHalfLifeDays: 90,
+  lessonRetiringMarks: 3,
+  lessonMaxNotes: 2000,
+  lessonBudgetMs: 2000,
+  lessonGroupMin: 2,
+  lessonGroupMax: 8,
+  lessonGroupLikeness: 0.2,
+  lessonWordMin: 4,
 } as const;
 
 export const LEVELS = ['off', 'read', 'edit'] as const;
@@ -93,3 +115,32 @@ export type ChangeSummary = { readonly id: string; readonly time: string; readon
 export type ChangesListResult = { readonly changes: readonly ChangeSummary[] };
 export type UndoParams = { readonly id: string };
 export type UndoResult = { readonly id: string; readonly path: string; readonly restored: 'content' | 'trashed' };
+
+export const VERDICTS = ['helped', 'wrong'] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+export type RecallParams = { readonly query: string; readonly limit?: number };
+export type RecalledLesson = {
+  readonly path: string;
+  readonly title: string;
+  readonly statement: string;
+  readonly level: number;
+  readonly helped: number;
+  readonly wrong: number;
+  readonly confirmed: boolean;
+  readonly by: string;
+  readonly score: number;
+  readonly sources?: readonly string[];
+};
+export type RecallResult = { readonly lessons: readonly RecalledLesson[]; readonly truncated: boolean };
+
+export type RememberParams = { readonly title: string; readonly statement: string; readonly evidence?: string; readonly sources?: readonly string[] };
+export type RememberResult = WriteResult & { readonly level: number };
+
+export type MarkParams = { readonly path: string; readonly verdict: Verdict; readonly note?: string };
+export type MarkResult = WriteResult & { readonly helped: number; readonly wrong: number; readonly retired: boolean };
+
+export type ReviewParams = { readonly level?: number; readonly limit?: number };
+export type ReviewedLesson = { readonly path: string; readonly title: string; readonly statement: string };
+export type LessonGroup = { readonly lessons: readonly ReviewedLesson[] };
+export type ReviewResult = { readonly groups: readonly LessonGroup[]; readonly nextLevel: number; readonly truncated: boolean };

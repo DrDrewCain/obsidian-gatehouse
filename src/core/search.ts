@@ -29,7 +29,7 @@ const piecesOf = (text: string): readonly string[] => {
   return pieces;
 };
 
-const folded = (text: string): string =>
+export const folded = (text: string): string =>
   piecesOf(text)
     .map((piece) => piece.normalize('NFC'))
     .join('')
@@ -42,10 +42,9 @@ const endsInsidePair = (text: string, end: number): boolean => {
   return code >= HIGH_SURROGATE_FIRST && code <= HIGH_SURROGATE_LAST;
 };
 
-const cutLine = (text: string): string => {
-  if (text.length <= LIMITS.searchLineLength) return text;
-  const end = endsInsidePair(text, LIMITS.searchLineLength) ? LIMITS.searchLineLength - 1 : LIMITS.searchLineLength;
-  return text.slice(0, end);
+export const cutText = (text: string, maxLength: number): string => {
+  if (text.length <= maxLength) return text;
+  return text.slice(0, endsInsidePair(text, maxLength) ? maxLength - 1 : maxLength);
 };
 
 const holdsEveryTerm = (path: string, content: string, terms: readonly string[]): boolean => {
@@ -60,7 +59,7 @@ const matchingLines = (content: string, terms: readonly string[]): readonly Sear
     if (lines.length === LIMITS.searchLinesPerNote) break;
     const text = withoutCarriageReturn(raw);
     const foldedLine = folded(text);
-    if (terms.some((term) => foldedLine.includes(term))) lines.push({ line: index + 1, text: cutLine(text) });
+    if (terms.some((term) => foldedLine.includes(term))) lines.push({ line: index + 1, text: cutText(text, LIMITS.searchLineLength) });
   }
   return lines;
 };

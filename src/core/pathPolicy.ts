@@ -108,7 +108,7 @@ const extensionOf = (fileName: string): string | undefined => {
   return dot === -1 ? undefined : fileName.slice(dot + 1);
 };
 
-const hasExtension = (fileName: string | undefined, allowed: readonly string[]): boolean => {
+export const hasExtension = (fileName: string | undefined, allowed: readonly string[]): boolean => {
   const extension = fileName === undefined ? undefined : extensionOf(fileName);
   return extension !== undefined && allowed.includes(extension.toLowerCase());
 };
