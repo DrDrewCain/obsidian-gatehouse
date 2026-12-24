@@ -53,7 +53,23 @@ const clientItem = (doc: Document, client: LiveClient): HTMLElement => {
 
 const isNotePath = (path: string): boolean => READ_EXTENSIONS.some((extension) => path.toLowerCase().endsWith(`.${extension}`));
 
+const placeOf = (doc: Document, path: string, open: (path: string) => void): HTMLElement => {
+  const shown = visible(path);
+  if (!isNotePath(path)) return element(doc, 'span', 'gatehouse-place', shown);
+  const place = element(doc, 'span', 'gatehouse-place');
+  place.append(button(doc, 'gatehouse-path', shown, () => open(path)));
+  return place;
+};
+
+const refusedText = (doc: Document, { path, text }: FeedLine, open: (path: string) => void): HTMLElement => {
+  if (path === null) return element(doc, 'span', 'gatehouse-text', text);
+  const whole = element(doc, 'span', 'gatehouse-text');
+  whole.append(element(doc, 'span', 'gatehouse-words', text), placeOf(doc, path, open));
+  return whole;
+};
+
 const lineText = (doc: Document, line: FeedLine, open: (path: string) => void): HTMLElement => {
+  if (!line.ok) return refusedText(doc, line, open);
   const { path, text } = line;
   if (path === null || !isNotePath(path) || !text.endsWith(visible(path))) return element(doc, 'span', 'gatehouse-text', text);
   const shown = visible(path);

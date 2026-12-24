@@ -85,7 +85,7 @@ describe('the live view', () => {
     world.store.push(resultEvent({ ok: false, code: 'FORBIDDEN_PATH', path: null }));
     world.win.runFrames();
     expect(textsOf(world, 'gatehouse-name')).toEqual(['claude-code', 'You', 'claude-code']);
-    expect(textsOf(world, 'gatehouse-text')).toEqual(['was refused: FORBIDDEN_PATH', 'undid a change to Notes/a.md', 'read Notes/a.md']);
+    expect(textsOf(world, 'gatehouse-text')).toEqual(['tried to read a note: refused, agents may not do that at that path', 'undid a change to Notes/a.md', 'read Notes/a.md']);
     expect(world.content.all('gatehouse-line').map((line) => line.all('gatehouse-dot').length)).toEqual([1, 0, 1]);
   });
 
@@ -163,8 +163,29 @@ describe('the live view', () => {
   it('has nothing to open on a line that names no note', async () => {
     const world = await openView();
     world.store.push(resultEvent({ method: 'notes.list', path: 'notes' }));
-    world.store.push(resultEvent({ ok: false, code: 'NOT_FOUND' }));
+    world.store.push(resultEvent({ ok: false, code: 'NOT_FOUND', path: null }));
     world.win.runFrames();
+    expect(world.content.all('gatehouse-path')).toEqual([]);
+    expect(world.content.all('gatehouse-place')).toEqual([]);
+  });
+
+  it('draws the note of a refused line under its words, as a link', async () => {
+    const world = await openView();
+    const path = `Lessons/a${String.fromCodePoint(0x202e)}b.md`;
+    world.store.push(resultEvent({ ok: false, code: 'CONFLICT', method: 'lessons.mark', path }));
+    world.win.runFrames();
+    expect(textsOf(world, 'gatehouse-words')).toEqual(['tried to mark a lesson: refused, it was already marked or does not fit the note as it stands']);
+    const link = only(world, 'gatehouse-place').all('gatehouse-path')[0];
+    expect(link?.textContent).toBe('Lessons/a<U+202E>b.md');
+    link?.click();
+    expect(world.opened).toEqual([path]);
+  });
+
+  it('draws the path of a refused line as plain text when it is not that of a note', async () => {
+    const world = await openView();
+    world.store.push(resultEvent({ ok: false, code: 'FORBIDDEN_PATH', method: 'notes.list', path: '.obsidian' }));
+    world.win.runFrames();
+    expect(textsOf(world, 'gatehouse-place')).toEqual(['.obsidian']);
     expect(world.content.all('gatehouse-path')).toEqual([]);
   });
 

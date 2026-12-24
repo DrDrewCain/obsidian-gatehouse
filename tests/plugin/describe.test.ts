@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { RequestEvent } from '../../src/core/events';
 import { describeRequest, describeResult, visible } from '../../src/plugin/describe';
+import { ERROR_CODES } from '../../src/shared/protocol';
+import type { ErrorCode } from '../../src/shared/protocol';
 import { requestEvent, resultEvent } from './liveEvents';
 
 const RIGHT_TO_LEFT_OVERRIDE = String.fromCodePoint(0x202e);
@@ -33,9 +35,6 @@ describe('the words for an event', () => {
     expect(describeResult(resultEvent({ method, path }))).toBe(result);
   });
 
-  it('name the code of a refusal', () => {
-    expect(describeResult(resultEvent({ ok: false, code: 'FORBIDDEN_PATH', path: null }))).toBe('was refused: FORBIDDEN_PATH');
-  });
 
   it('say a note where there is no path', () => {
     expect(describeResult(resultEvent({ path: null }))).toBe('read a note');
@@ -46,6 +45,70 @@ describe('the words for an event', () => {
     expect(describeResult(resultEvent({ path: `Notes/a${RIGHT_TO_LEFT_OVERRIDE}b.md` }))).toBe('read Notes/a<U+202E>b.md');
     const insert = requestEvent({ method: 'notes.insertAfterHeading', heading: `St${RIGHT_TO_LEFT_OVERRIDE}ate` });
     expect(describeRequest(insert)).toBe('adding under "St<U+202E>ate" in Notes/a.md');
+  });
+});
+
+const REASONS: Readonly<Record<ErrorCode, string>> = {
+  BAD_REQUEST: 'Gatehouse could not make sense of the request',
+  UNAUTHORIZED: 'the agent has not shown that it may connect',
+  LEVEL_TOO_LOW: 'the level you have set does not allow it',
+  FORBIDDEN_PATH: 'agents may not do that at that path',
+  NOT_FOUND: 'what it was looking for is not there',
+  ALREADY_EXISTS: 'there is already something at that path',
+  CONFLICT: 'it was already done or does not fit the note as it stands',
+  TOO_LARGE: 'there was too much text',
+  RATE_LIMITED: 'there were too many requests at once',
+  INTERNAL: 'something went wrong inside Gatehouse',
+};
+
+const ATTEMPTS: readonly (readonly [RequestEvent['method'], string])[] = [
+  ['vault.info', 'tried to look at the vault'],
+  ['notes.list', 'tried to list notes'],
+  ['notes.search', 'tried to search'],
+  ['notes.read', 'tried to read a note'],
+  ['notes.open', 'tried to open a note'],
+  ['notes.create', 'tried to create a note'],
+  ['notes.append', 'tried to add to a note'],
+  ['notes.insertAfterHeading', 'tried to add to a note'],
+  ['notes.replace', 'tried to change a note'],
+  ['notes.setProperty', 'tried to set a property on a note'],
+  ['changes.list', 'tried to list changes'],
+  ['changes.undo', 'tried to undo a change'],
+  ['lessons.recall', 'tried to recall lessons'],
+  ['lessons.remember', 'tried to write a lesson'],
+  ['lessons.mark', 'tried to mark a lesson'],
+  ['lessons.review', 'tried to review lessons'],
+];
+
+describe('the words for a refusal', () => {
+  it.each(ERROR_CODES)('give the reason for %s without the code', (code) => {
+    const text = describeResult(resultEvent({ ok: false, code }));
+    expect(text).toBe(`tried to read a note: refused, ${REASONS[code]}`);
+    expect(text).not.toContain(code);
+    expect(text).not.toMatch(/[-\u2013\u2014!]/u);
+  });
+
+  it.each(ATTEMPTS)('say for %s that it "%s"', (method, attempt) => {
+    expect(describeResult(resultEvent({ ok: false, code: 'NOT_FOUND', method }))).toBe(`${attempt}: refused, ${REASONS.NOT_FOUND}`);
+  });
+
+  it('say that a lesson was already marked', () => {
+    expect(describeResult(resultEvent({ ok: false, code: 'CONFLICT', method: 'lessons.mark' }))).toBe(
+      'tried to mark a lesson: refused, it was already marked or does not fit the note as it stands',
+    );
+  });
+
+  it('are the same with a path and without one', () => {
+    const refused = { ok: false, code: 'LEVEL_TOO_LOW' } as const;
+    expect(describeResult(resultEvent({ ...refused, path: null }))).toBe(describeResult(resultEvent(refused)));
+  });
+
+  it('say so when Gatehouse does not know what was tried', () => {
+    expect(describeResult(resultEvent({ ok: false, code: 'BAD_REQUEST', method: 'unknown', path: null }))).toBe('tried something Gatehouse does not know');
+  });
+
+  it('do not leave out the reason when no code came', () => {
+    expect(describeResult(resultEvent({ ok: false, code: null }))).toBe(`tried to read a note: refused, ${REASONS.INTERNAL}`);
   });
 });
 

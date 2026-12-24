@@ -61,6 +61,10 @@
   white-space: pre-wrap;
 }
 
+.gatehouse-place {
+  display: block;
+}
+
 .gatehouse-doing,
 .gatehouse-empty {
   min-width: 0;
