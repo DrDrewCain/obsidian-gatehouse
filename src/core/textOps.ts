@@ -5,9 +5,9 @@ import { utf8Length } from './utf8';
 
 export type Section = { readonly start: number; readonly end: number; readonly level: number };
 
-type Line = { readonly start: number; readonly textEnd: number; readonly text: string };
-type Heading = { readonly level: number; readonly text: string };
-type Found = { readonly index: number; readonly line: Line; readonly heading: Heading };
+export type Line = { readonly start: number; readonly textEnd: number; readonly text: string };
+export type Heading = { readonly level: number; readonly text: string };
+export type Found = { readonly index: number; readonly line: Line; readonly heading: Heading };
 type Located = { readonly found: Found; readonly next: Found | undefined; readonly lines: readonly Line[] };
 type Wanted = { readonly level: number | null; readonly text: string };
 type Fence = { readonly marker: string; readonly length: number; readonly rest: string };
@@ -56,15 +56,15 @@ const trailingRun = (text: string, isPart: (character: string) => boolean): numb
   return text.length - start;
 };
 
-const isBlank = (text: string): boolean => leadingRun(text, 0, isSpaceOrTab) === text.length;
+export const isBlank = (text: string): boolean => leadingRun(text, 0, isSpaceOrTab) === text.length;
 
 const withoutTrailing = (text: string, isPart: (character: string) => boolean): string => text.slice(0, text.length - trailingRun(text, isPart));
 
-const lineBreakOf = (current: string): string => (current.includes(CRLF) ? CRLF : LF);
+export const lineBreakOf = (current: string): string => (current.includes(CRLF) ? CRLF : LF);
 
 const withLineBreak = (text: string, lineBreak: string): string => text.split(CRLF).join(LF).split(LF).join(lineBreak);
 
-const linesOf = (text: string): readonly Line[] => {
+export const linesOf = (text: string): readonly Line[] => {
   const lines: Line[] = [];
   let start = 0;
   while (start < text.length) {
@@ -115,13 +115,13 @@ const closes = (text: string, opening: Fence): boolean => {
   return fence !== null && fence.marker === opening.marker && fence.length >= opening.length && isBlank(fence.rest);
 };
 
-const frontMatterEnd = (lines: readonly Line[]): number => {
+export const frontMatterEnd = (lines: readonly Line[]): number => {
   if (lines[0]?.text !== FRONT_MATTER) return 0;
   const closing = lines.findIndex((line, index) => index > 0 && line.text === FRONT_MATTER);
   return closing === -1 ? 0 : closing + 1;
 };
 
-const headingsOf = (lines: readonly Line[]): readonly Found[] => {
+export const headingsOf = (lines: readonly Line[]): readonly Found[] => {
   const skipped = frontMatterEnd(lines);
   const found: Found[] = [];
   let fence: Fence | null = null;

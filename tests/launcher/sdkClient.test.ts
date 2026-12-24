@@ -1,9 +1,28 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildAll } from '../../build.mjs';
 import { BRIDGE_UNAVAILABLE_TEXT } from '../../src/launcher/tools';
 
+const TOOL_NAMES = [
+  'vault_info',
+  'list_notes',
+  'search_notes',
+  'read_note',
+  'open_note',
+  'create_note',
+  'append_to_note',
+  'insert_after_heading',
+  'replace_in_note',
+  'set_property',
+  'list_changes',
+  'undo_change',
+  'recall_lessons',
+  'remember_lesson',
+  'mark_lesson',
+  'review_lessons',
+];
 const LAUNCHER_PATH = 'dist/launcher.js';
 const MAX_CLOSE_MS = 1000;
 const EXIT_POLL_MS = 25;
@@ -35,22 +54,35 @@ describe('launcher with the official SDK client', () => {
   });
 
   const startClient = (): { readonly client: Client; readonly transport: StdioClientTransport } => {
-    const transport = new StdioClientTransport({ command: process.execPath, args: [LAUNCHER_PATH] });
+    const home = mkdtempSync('/tmp/gh-');
+    const transport = new StdioClientTransport({ command: process.execPath, args: [LAUNCHER_PATH], env: { HOME: home } });
     const client = new Client({ name: 'conformance-probe', version: '1.0.0' });
     cleanups.push(() => client.close());
+    cleanups.push(() => {
+      rmSync(home, { recursive: true, force: true });
+      return Promise.resolve();
+    });
     return { client, transport };
   };
 
-  it('connects, lists vault_info and reports the bridge as unavailable', async () => {
+  it('connects, lists the sixteen tools and reports the bridge as unavailable', async () => {
     const { client, transport } = startClient();
     await client.connect(transport);
 
     const listed = await client.listTools();
-    expect(listed.tools.map((tool) => tool.name)).toEqual(['vault_info']);
+    expect(listed.tools.map((tool) => tool.name)).toEqual(TOOL_NAMES);
 
     const called = await client.callTool({ name: 'vault_info', arguments: {} });
     expect(called.isError).toBe(true);
     expect(called.content).toEqual([{ type: 'text', text: BRIDGE_UNAVAILABLE_TEXT }]);
+  });
+
+  it('gives the version of the manifest, which the build defines', async () => {
+    const { client, transport } = startClient();
+    await client.connect(transport);
+    const manifest: unknown = JSON.parse(readFileSync('manifest.json', 'utf8'));
+    expect(manifest).toMatchObject({ version: client.getServerVersion()?.version });
+    expect(readFileSync('src/launcher/main.ts', 'utf8')).toContain('version: GATEHOUSE_VERSION');
   });
 
   it('answers a call whose argument holds U+2028 and U+2029', async () => {

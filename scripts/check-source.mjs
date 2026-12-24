@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const SOURCE = 'src';
 const SKIPPED_NAMES = ['.DS_Store'];
@@ -45,16 +46,21 @@ const DECLARE_WORD = /\bdeclare\b/;
 const declareProblems = (path, text) =>
   !path.endsWith('.d.ts') && DECLARE_WORD.test(text) ? [`${path}: contains declare`] : [];
 
-const sourceProblems = async (path) => {
-  const text = await readFile(path, 'utf8');
+const THREE_HOME = join(SOURCE, 'brain', '/');
+const THREE_IMPORT = /\b(?:from|import|require)\s*\(?\s*(['"`])three(?:\/[^'"`]*)?\1/;
+
+const threeProblems = (path, text) =>
+  !path.startsWith(THREE_HOME) && THREE_IMPORT.test(text) ? [`${path}: imports three outside src/brain/`] : [];
+
+export const sourceProblems = (path, text) => {
   const lowered = text.toLowerCase();
   const suppressions = SUPPRESSION_WORDS.filter((word) => lowered.includes(word)).map((word) => `${path}: contains ${word}`);
-  return [...suppressions, ...declareProblems(path, text)];
+  return [...suppressions, ...declareProblems(path, text), ...threeProblems(path, text)];
 };
 
 const main = async () => {
   const { files, problems } = await walk(SOURCE);
-  for (const path of files) problems.push(...(await sourceProblems(path)));
+  for (const path of files) problems.push(...sourceProblems(path, await readFile(path, 'utf8')));
   const covered = coveredFileCount(await readStdin());
   if (covered === undefined) problems.push('lint report has no file count');
   else if (covered !== files.length) problems.push(`lint covered ${covered} files but ${SOURCE}/ holds ${files.length}`);
@@ -63,4 +69,6 @@ const main = async () => {
   process.exitCode = 1;
 };
 
-await main();
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}

@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Handled } from '../../src/core/dispatcher';
+import type { Asker, Handled } from '../../src/core/dispatcher';
+import type { LiveEvent } from '../../src/core/events';
 import type { Clock } from '../../src/core/ports';
-import { INTERNAL_MESSAGE, LIMITS } from '../../src/shared/protocol';
+import { INTERNAL_MESSAGE, LIMITS, SESSION_ID_LENGTH } from '../../src/shared/protocol';
 import type { BridgeError, ErrorCode, Level } from '../../src/shared/protocol';
 import { err, ok } from '../../src/shared/result';
 import type { Result } from '../../src/shared/result';
@@ -117,13 +118,15 @@ const manualClock = () => {
 const stubDispatcher = (answer: Answer) => {
   const calls: Call[] = [];
   const changed = signal();
-  const handle = (client: string, method: string, params: unknown): Promise<Handled> => {
-    const call = { client, method, params };
+  const sessions: string[] = [];
+  const handle = (client: Asker, method: string, params: unknown): Promise<Handled> => {
+    const call = { client: client.name, method, params };
     calls.push(call);
+    sessions.push(client.session);
     changed.notify();
     return answer(call, calls.length - 1);
   };
-  return { calls, handle, until: (count: number) => changed.until(() => calls.length >= count, `${count} dispatcher calls`) };
+  return { calls, sessions, handle, until: (count: number) => changed.until(() => calls.length >= count, `${count} dispatcher calls`) };
 };
 
 const recordingLog = (file: string) => {
@@ -295,6 +298,7 @@ type Setup = {
   readonly level?: () => Level;
   readonly answer?: Answer;
   readonly clock?: Clock;
+  readonly onEvent?: (event: LiveEvent) => void;
 };
 
 const TEST_LIMITS: ServerLimits = { ...DEFAULT_SERVER_LIMITS, helloTimeoutMs: 2000 };
@@ -304,6 +308,7 @@ const createBridge = (setup: Setup = {}) => {
   const dispatcher = stubDispatcher(setup.answer ?? echo);
   const log = recordingLog(join(dir, 'a.log'));
   const clients = clientsRecorder();
+  const events: LiveEvent[] = [];
   const server: BridgeServer = createBridgeServer({
     socketPath,
     token: TOKEN,
@@ -314,10 +319,11 @@ const createBridge = (setup: Setup = {}) => {
     activity: log.activity,
     clock: setup.clock ?? manualClock().clock,
     onClientsChanged: clients.record,
+    onEvent: setup.onEvent ?? ((event) => events.push(event)),
     limits: { ...TEST_LIMITS, ...setup.limits },
   });
   cleanups.push(() => server.stop());
-  return { server, socketPath, dispatcher, log, clients };
+  return { server, socketPath, dispatcher, log, clients, events };
 };
 
 const startBridge = async (setup: Setup = {}) => {
@@ -372,6 +378,8 @@ describe('server limits', () => {
       rateCapacity: LIMITS.rateCapacity,
       rateRefillPerSecond: LIMITS.rateRefillPerSecond,
       staleSocketProbeMs: LIMITS.staleSocketProbeMs,
+      acceptedHellosPerWindow: LIMITS.acceptedHellosPerWindow,
+      helloWindowMs: LIMITS.helloWindowMs,
     });
   });
 });
@@ -785,6 +793,149 @@ describe('a second hello in its turn', () => {
   });
 });
 
+describe('a client that connects again and again', () => {
+  const HELLOS_MESSAGE = 'Too many connections in a short time. Wait a moment and try again.';
+
+  const visit = async (socketPath: string, token = TOKEN, name = 'churn'): Promise<unknown> => {
+    const client = connect(socketPath);
+    client.send(helloFrame(1, token, name));
+    const reply = await client.next('hello reply');
+    client.socket.destroy();
+    await client.gone();
+    return reply;
+  };
+
+  const visits = async (socketPath: string, count: number, token = TOKEN): Promise<readonly unknown[]> => {
+    const replies: unknown[] = [];
+    for (let index = 0; index < count; index += 1) replies.push(await visit(socketPath, token));
+    return replies;
+  };
+
+  const accepted = (replies: readonly unknown[]): number => replies.filter((reply) => typeof reply === 'object' && reply !== null && 'ok' in reply && reply.ok === true).length;
+
+  it('is let in ten times in ten seconds and then refused, logged and closed', async () => {
+    const { socketPath, log, clients } = await startBridge({ limits: { acceptedHellosPerWindow: 10 } });
+    expect(accepted(await visits(socketPath, 10))).toBe(10);
+    const joins = clients.calls.filter((names) => names.length === 1).length;
+    const client = connect(socketPath);
+    client.sendRaw([helloFrame(7, TOKEN, 'churn <x>'), requestFrame(8)].map(lineOf).join(''));
+    expect(await client.next()).toEqual(failure(7, 'RATE_LIMITED', HELLOS_MESSAGE));
+    await client.closed();
+    expect(log.entries()).toEqual([entry('churn x', 'hello', { ok: false, code: 'RATE_LIMITED' })]);
+    expect([joins, clients.calls.filter((names) => names.length === 1).length]).toEqual([10, 10]);
+  });
+
+  it('is let in again once the first of the ten is ten seconds old', async () => {
+    const time = manualClock();
+    const { socketPath } = await startBridge({ clock: time.clock, limits: { acceptedHellosPerWindow: 2 } });
+    await visits(socketPath, 1);
+    time.advance(6000);
+    await visits(socketPath, 1);
+    time.advance(3999);
+    expect(accepted(await visits(socketPath, 1))).toBe(0);
+    time.advance(1);
+    expect(accepted(await visits(socketPath, 2))).toBe(1);
+    time.advance(6000);
+    expect(accepted(await visits(socketPath, 2))).toBe(1);
+  });
+
+  it('is counted by the hellos that were accepted, and a wrong token is told nothing else', async () => {
+    const { socketPath } = await startBridge({ limits: { acceptedHellosPerWindow: 1 } });
+    await visits(socketPath, 3, WRONG_TOKEN);
+    expect(accepted(await visits(socketPath, 1))).toBe(1);
+    expect(await visits(socketPath, 1, WRONG_TOKEN)).toEqual([failure(1, 'UNAUTHORIZED', UNAUTHORIZED_MESSAGE)]);
+  });
+
+  it('raises one event a second for those refusals, under the name of the first client turned away', async () => {
+    const time = manualClock();
+    const { socketPath, events } = await startBridge({ clock: time.clock, limits: { acceptedHellosPerWindow: 1 } });
+    await visits(socketPath, 1);
+    await visit(socketPath, TOKEN, 'other <x>');
+    await visits(socketPath, 3);
+    time.advance(999);
+    await visits(socketPath, 2);
+    time.advance(1);
+    await visits(socketPath, 2);
+    const refusal = (ms: number, client: string): LiveEvent => ({ kind: 'result', time: new Date(START_TIME + ms).toISOString(), origin: 'agent', client, method: 'hello', path: null, ok: false, code: 'RATE_LIMITED', changeId: null });
+    expect(events).toEqual([refusal(0, 'other x'), refusal(1000, 'churn')]);
+  });
+});
+
+describe('the live events of what the server refuses itself', () => {
+  const refused = (code: ErrorCode, method: 'notes.read' | 'unknown', time = START_ISO): LiveEvent => ({ kind: 'result', time, origin: 'agent', client: 'Claude Code', method, path: null, ok: false, code, changeId: null });
+
+  it.each([
+    { name: 'a second hello', line: lineOf(helloFrame(2, TOKEN)), event: refused('BAD_REQUEST', 'unknown') },
+    { name: 'a line that is not JSON', line: 'not json\n', event: refused('BAD_REQUEST', 'unknown') },
+    { name: 'a line that is not UTF-8', line: Buffer.from([0x7b, 0xff, 0x7d, 0x0a]), event: refused('BAD_REQUEST', 'unknown') },
+    { name: 'a line that is too long', line: `${'x'.repeat(1025)}\n`, event: refused('BAD_REQUEST', 'unknown') },
+  ])('raise one for $name', async ({ line, event }) => {
+    const { socketPath, events, dispatcher } = await startBridge({ limits: { maxFrameBytes: 1024 } });
+    const client = connect(socketPath);
+    await greet(client);
+    client.sendRaw(line);
+    expect(await client.next()).toMatchObject({ ok: false });
+    expect(events).toEqual([event]);
+    for (const session of dispatcher.sessions) expect(JSON.stringify(events)).not.toContain(session);
+  });
+
+  it('raise one for the rate limit and one for the full queue, with the method of the line', async () => {
+    const hold = { answer: () => new Promise<Handled>(() => undefined) };
+    for (const limits of [{ rateCapacity: 1 }, { maxQueuedRequests: 0 }]) {
+      const { socketPath, events } = await startBridge({ ...hold, limits, socketPath: shortPath(`${Object.keys(limits).join('')}.s`) });
+      const client = connect(socketPath);
+      await greet(client);
+      client.sendRaw([requestFrame(2), requestFrame(3)].map(lineOf).join(''));
+      expect(await client.next()).toMatchObject({ ok: false, error: { code: 'RATE_LIMITED' } });
+      expect(events).toEqual([refused('RATE_LIMITED', 'notes.read')]);
+    }
+  });
+
+  it('raise one for each code in each second and each connection, while every refusal is answered and logged', async () => {
+    const time = manualClock();
+    const { socketPath, events, log } = await startBridge({ clock: time.clock });
+    const [client, other] = [connect(socketPath), connect(socketPath)];
+    await greet(client);
+    await greet(other, 'other');
+    const refuse = async (from: TestClient, count: number): Promise<void> => {
+      from.sendRaw('x\n'.repeat(count));
+      for (let index = 0; index < count; index += 1) expect(await from.next()).toMatchObject({ ok: false });
+    };
+    await refuse(client, 40);
+    time.advance(999);
+    await refuse(client, 1);
+    await refuse(other, 2);
+    time.advance(1);
+    await refuse(client, 2);
+    const at = (ms: number): string => new Date(START_TIME + ms).toISOString();
+    expect(events).toEqual([refused('BAD_REQUEST', 'unknown'), { ...refused('BAD_REQUEST', 'unknown', at(999)), client: 'other' }, refused('BAD_REQUEST', 'unknown', at(1000))]);
+    expect(log.entries()).toHaveLength(45);
+  });
+
+  it('raise none before a hello is accepted, and a listener that throws changes nothing', async () => {
+    const { socketPath, events } = await startBridge({ limits: { maxFrameBytes: 1024, rateCapacity: 1 } });
+    for (const line of ['not json\n', `${'x'.repeat(1025)}\n`, [requestFrame(1), requestFrame(2), requestFrame(3)].map(lineOf).join('')]) {
+      const early = connect(socketPath);
+      early.sendRaw(line);
+      expect(await early.next()).toMatchObject({ ok: false });
+      await early.closed();
+    }
+    expect(events).toEqual([]);
+    const failing = await startBridge({
+      socketPath: shortPath('t.s'),
+      onEvent: () => {
+        throw new Error('listener');
+      },
+    });
+    const client = connect(failing.socketPath);
+    await greet(client);
+    client.sendRaw('not json\n');
+    expect(await client.next()).toEqual(failure(null, 'BAD_REQUEST', NOT_JSON_MESSAGE));
+    client.send(requestFrame(2));
+    expect(await client.next()).toMatchObject({ id: 2, ok: true });
+  });
+});
+
 describe('requests after hello', () => {
   it('reach the dispatcher with the cleaned client name, and the reply carries the same id', async () => {
     const { socketPath, dispatcher } = await startBridge();
@@ -793,6 +944,26 @@ describe('requests after hello', () => {
     client.send(requestFrame(42, 'notes.read', { path: 'Notes/a.md' }));
     expect(await client.next()).toEqual({ id: 42, ok: true, result: { echo: 'notes.read' } });
     expect(dispatcher.calls).toEqual([{ client: 'Claude Code', method: 'notes.read', params: { path: 'Notes/a.md' } }]);
+  });
+
+  it('carry the session of their connection: 12 hexadecimal characters, the same for each request and another for each connection', async () => {
+    const { socketPath, dispatcher, server, log, clients } = await startBridge();
+    for (const turn of [1, 2]) {
+      const client = connect(socketPath);
+      await greet(client, 'same');
+      client.send(requestFrame(2));
+      client.send(requestFrame(3));
+      expect([idOf(await client.next()), idOf(await client.next())]).toEqual([2, 3]);
+      expect(dispatcher.sessions).toHaveLength(turn * 2);
+    }
+    const [first, second, third, fourth] = dispatcher.sessions;
+    expect(first).toMatch(/^[0-9a-f]+$/u);
+    expect(dispatcher.sessions.map((session) => session.length)).toEqual(Array.from({ length: 4 }, () => SESSION_ID_LENGTH));
+    expect([second, fourth]).toEqual([first, third]);
+    expect(third).not.toBe(first);
+    for (const session of dispatcher.sessions) expect(TOKEN).not.toContain(session);
+    const shown = JSON.stringify([server.clients(), clients.calls, log.entries(), readFileSync(log.file, 'utf8')]);
+    for (const session of dispatcher.sessions) expect(shown).not.toContain(session);
   });
 
   it('write an activity entry with the path and change id from the dispatcher, and pass its error on', async () => {

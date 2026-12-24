@@ -119,6 +119,48 @@ describe('createMcpServer', () => {
     expect(callTool).toHaveBeenCalledWith(tool, { a: 1 }, { name: 'probe', version: '9.9' });
   });
 
+  describe('a client that named nothing usable', () => {
+    const callWith = async (initializeMessage: unknown): Promise<unknown> => {
+      const callTool = vi.fn<McpServerDeps['callTool']>(() => Promise.resolve(okOutcome));
+      const server = makeServer({ callTool });
+      if (initializeMessage !== undefined) await send(server, initializeMessage);
+      await send(server, callToolMessage(3, 'vault_info'));
+      return callTool.mock.calls[0]?.[2];
+    };
+
+    const withClientInfo = (clientInfo: unknown): unknown => ({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: SUPPORTED_MCP_VERSIONS[0], capabilities: {}, clientInfo },
+    });
+
+    it('hands on the empty name and the empty version when there was no initialize', async () => {
+      expect(await callWith(undefined)).toEqual({ name: '', version: '' });
+    });
+
+    it('hands on the empty name and the empty version when initialize has no clientInfo', async () => {
+      const message = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: SUPPORTED_MCP_VERSIONS[0], capabilities: {} } };
+      expect(await callWith(message)).toEqual({ name: '', version: '' });
+    });
+
+    it('hands on the empty name and the version when the name is a number', async () => {
+      expect(await callWith(withClientInfo({ name: 7, version: '1.2' }))).toEqual({ name: '', version: '1.2' });
+    });
+
+    it('hands on the empty name and the version when the name is empty', async () => {
+      expect(await callWith(withClientInfo({ name: '', version: '1.2' }))).toEqual({ name: '', version: '1.2' });
+    });
+
+    it('hands on the name and the empty version when there is no version', async () => {
+      expect(await callWith(withClientInfo({ name: 'x' }))).toEqual({ name: 'x', version: '' });
+    });
+
+    it('hands on the name and the empty version when the version is empty', async () => {
+      expect(await callWith(withClientInfo({ name: 'x', version: '' }))).toEqual({ name: 'x', version: '' });
+    });
+  });
+
   it('rejects an unknown tool with a fixed message that omits the name', async () => {
     const server = makeServer();
     const reply = await server.handleLine(JSON.stringify(callToolMessage(4, 'secret_tool_name')));

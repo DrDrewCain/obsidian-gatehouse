@@ -1,101 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { createDispatcher } from '../../src/core/dispatcher';
-import type { Dispatcher, DispatcherDeps, Handled } from '../../src/core/dispatcher';
+import type { DispatcherDeps, Handled } from '../../src/core/dispatcher';
 import { PERSON } from '../../src/core/events';
-import type { LiveEvent } from '../../src/core/events';
 import { sha256Hex } from '../../src/core/hash';
-import { DEFAULT_PROTECTED_NAMES } from '../../src/core/pathPolicy';
-import type { PathPolicyConfig } from '../../src/core/pathPolicy';
 import type { VaultPort } from '../../src/core/ports';
 import { utf8Length } from '../../src/core/utf8';
 import { INTERNAL_MESSAGE, LIMITS, PROTOCOL_VERSION } from '../../src/shared/protocol';
-import type { BridgeError, ErrorCode, Level } from '../../src/shared/protocol';
+import type { Level } from '../../src/shared/protocol';
 import { err, ok } from '../../src/shared/result';
-import type { Result } from '../../src/shared/result';
-import { createFakeRealPath } from './fakeRealPath';
-import { createFakeVault } from './fakeVault';
-import type { FakeVault } from './fakeVault';
+import { CLIENT, DEFAULT_POLICY, PLUGIN_VERSION, START, codeOf, codeOfResult, createWorld } from './dispatcherWorld';
+import type { World } from './dispatcherWorld';
 
-const ROOT = '/vault';
-const START = Date.UTC(2026, 0, 2, 3, 4, 5);
 const START_ISO = new Date(START).toISOString();
-const CLIENT = 'agent-one';
-const PLUGIN_VERSION = '0.1.0';
 const NOTE = '# A\n\nalpha\n\n# B\n\nbeta\n';
 const INTERNAL = { code: 'INTERNAL', message: INTERNAL_MESSAGE } as const;
-const DEFAULT_POLICY: PathPolicyConfig = {
-  configDir: '.obsidian',
-  protectedNames: DEFAULT_PROTECTED_NAMES,
-  protectedPaths: [],
-  readableLinkedFolders: [],
-};
 const LINKED = { '/vault/Linked': '/outside/linked' };
-
-type ManualClock = { readonly now: () => number; readonly advance: (ms: number) => void };
-type State = { level: Level; policy: PathPolicyConfig };
-type Hooks = { listener: (event: LiveEvent) => void };
-type Options = {
-  readonly notes?: Readonly<Record<string, string>>;
-  readonly files?: readonly string[];
-  readonly links?: Readonly<Record<string, string>>;
-  readonly level?: Level;
-  readonly readMs?: number;
-  readonly deps?: (deps: DispatcherDeps) => DispatcherDeps;
-};
-type World = {
-  readonly clock: ManualClock;
-  readonly vault: FakeVault;
-  readonly state: State;
-  readonly events: LiveEvent[];
-  readonly hooks: Hooks;
-  readonly dispatcher: Dispatcher;
-  readonly handle: (method: string, params: unknown, client?: string) => Promise<Handled>;
-};
-
-const createClock = (): ManualClock => {
-  let time = START;
-  return {
-    now: () => time,
-    advance: (ms) => {
-      time += ms;
-    },
-  };
-};
-
-const createWorld = (options: Options = {}): World => {
-  const clock = createClock();
-  const notes = options.notes ?? {};
-  const readMs = options.readMs;
-  const vault = createFakeVault(notes, clock, readMs === undefined ? undefined : () => clock.advance(readMs));
-  const files = options.files ?? Object.keys(notes).map((path) => `${ROOT}/${path}`);
-  const fs = createFakeRealPath({ root: ROOT, files, links: options.links ?? {} });
-  const state: State = { level: options.level ?? 'edit', policy: DEFAULT_POLICY };
-  const events: LiveEvent[] = [];
-  const hooks: Hooks = { listener: () => undefined };
-  let ids = 0;
-  const deps: DispatcherDeps = {
-    vault,
-    fs,
-    clock,
-    policy: () => state.policy,
-    level: () => state.level,
-    pluginVersion: PLUGIN_VERSION,
-    newId: () => {
-      ids += 1;
-      return ids.toString(16).padStart(12, '0');
-    },
-    onEvent: (event) => {
-      events.push(event);
-      hooks.listener(event);
-    },
-  };
-  const dispatcher = createDispatcher(options.deps === undefined ? deps : options.deps(deps));
-  return { clock, vault, state, events, hooks, dispatcher, handle: (method, params, client = CLIENT) => dispatcher.handle(client, method, params) };
-};
-
-const codeOfResult = (outcome: Result<unknown, BridgeError>): ErrorCode | null => (outcome.ok ? null : outcome.error.code);
-
-const codeOf = (handled: Handled): ErrorCode | null => codeOfResult(handled.outcome);
 
 const withVault = (change: Partial<VaultPort>) => (deps: DispatcherDeps): DispatcherDeps => ({ ...deps, vault: { ...deps.vault, ...change } });
 
@@ -883,10 +801,49 @@ describe('events', () => {
     { name: 'its level', level: 'read', method: 'notes.append', params: { path: 'Notes/a.md', content: 'x' }, code: 'LEVEL_TOO_LOW' },
     { name: 'its shape', level: 'edit', method: 'notes.read', params: { path: 'Notes/a.md', extra: 1 }, code: 'BAD_REQUEST' },
     { name: 'its path', level: 'edit', method: 'notes.read', params: { path: '.obsidian/app.json' }, code: 'FORBIDDEN_PATH' },
-  ] as const)('raises only a result with the code for a request refused for $name', async ({ level, method, params, code }) => {
+  ] as const)('raises only a result with the code and the path given for a request refused for $name', async ({ level, method, params, code }) => {
     const world = createWorld({ notes: { 'Notes/a.md': NOTE }, level });
     await world.handle(method, params);
-    expect(world.events).toEqual([{ kind: 'result', time: START_ISO, origin: 'agent', client: CLIENT, method, path: null, ok: false, code, changeId: null }]);
+    expect(world.events).toEqual([{ kind: 'result', time: START_ISO, origin: 'agent', client: CLIENT, method, path: params.path, ok: false, code, changeId: null }]);
+  });
+
+  it.each(['vault.info', 'notes.list', 'notes.search', 'changes.list', 'changes.undo', 'lessons.recall', 'lessons.remember', 'lessons.review', 'made.up'])(
+    'names no path for a refused %s, which takes none',
+    async (method) => {
+      const world = createWorld();
+      const handled = await world.handle(method, { path: 'Private/keys.md' });
+      expect(handled.path).toBeNull();
+      expect(world.events).toMatchObject([{ kind: 'result', path: null, ok: false, code: 'BAD_REQUEST' }]);
+    },
+  );
+
+  it.each(['notes.read', 'notes.open', 'notes.create', 'notes.append', 'notes.insertAfterHeading', 'notes.replace', 'notes.setProperty', 'lessons.mark'])(
+    'names the path of a refused %s, which takes one',
+    async (method) => {
+      expect((await createWorld({ level: 'off' }).handle(method, { path: 'Notes/a.md', extra: 1 })).path).toBe('Notes/a.md');
+    },
+  );
+
+  it('carries a refused path of the greatest length', async () => {
+    const world = createWorld({ level: 'off' });
+    const path = 'a'.repeat(LIMITS.maxPathLength);
+    await world.handle('notes.read', { path });
+    expect(world.events).toMatchObject([{ path, code: 'LEVEL_TOO_LOW' }]);
+  });
+
+  it.each([
+    { name: 'is too long', params: { path: 'a'.repeat(LIMITS.maxPathLength + 1) } },
+    { name: 'is empty', params: { path: '' } },
+    { name: 'is a number', params: { path: 7 } },
+    { name: 'is a list', params: { path: ['Notes/a.md'] } },
+    { name: 'is missing', params: {} },
+    { name: 'is not in an object', params: 'Notes/a.md' },
+  ])('raises a refused result without a path when the path $name', async ({ params }) => {
+    const world = createWorld();
+    await world.handle('notes.read', params);
+    expect(world.events).toEqual([
+      { kind: 'result', time: START_ISO, origin: 'agent', client: CLIENT, method: 'notes.read', path: null, ok: false, code: 'BAD_REQUEST', changeId: null },
+    ]);
   });
 
   it.each(['notes.delete', 'hello'])('raises a result whose method is unknown for %s', async (method) => {
@@ -1184,9 +1141,9 @@ describe('Handled', () => {
     expect(codeOf(handled)).toBeNull();
   });
 
-  it.each(['Notes\\a.md', 'Notes//a.md', '/Notes/a.md', '.obsidian/a.md'])('holds null for the refused path %s', async (path) => {
+  it.each(['Notes\\a.md', 'Notes//a.md', '/Notes/a.md', '.obsidian/a.md'])('holds the refused path %s as it was given', async (path) => {
     const world = createWorld({ notes: { 'Notes/a.md': NOTE } });
-    expect((await world.handle('notes.read', { path })).path).toBeNull();
+    expect((await world.handle('notes.read', { path })).path).toBe(path);
   });
 
   it('keeps the path when the work fails after the policy accepted it', async () => {

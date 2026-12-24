@@ -19,7 +19,7 @@ export type ResultEvent = {
   readonly time: string;
   readonly origin: Origin;
   readonly client: string;
-  readonly method: Exclude<Method, 'hello'> | 'unknown';
+  readonly method: Method | 'unknown';
   readonly path: string | null;
   readonly ok: boolean;
   readonly code: ErrorCode | null;

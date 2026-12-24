@@ -39,7 +39,7 @@ const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 
-const UNKNOWN_CLIENT: ClientInfo = { name: 'unknown', version: '0' };
+const UNNAMED_CLIENT: ClientInfo = { name: '', version: '' };
 
 type RequestId = string | number;
 type Reply = { readonly result: unknown } | { readonly error: { readonly code: number; readonly message: string } };
@@ -56,12 +56,11 @@ const encode = (id: RequestId | undefined, reply: Reply): string =>
 const failure = (code: number, message: string): Reply => ({ error: { code, message } });
 
 const readClientInfo = (params: unknown): ClientInfo => {
-  if (!isRecord(params)) return UNKNOWN_CLIENT;
+  if (!isRecord(params)) return UNNAMED_CLIENT;
   const info = params['clientInfo'];
-  if (!isRecord(info)) return UNKNOWN_CLIENT;
+  if (!isRecord(info)) return UNNAMED_CLIENT;
   const { name, version } = info;
-  if (typeof name !== 'string' || typeof version !== 'string') return UNKNOWN_CLIENT;
-  return { name, version };
+  return { name: typeof name === 'string' ? name : '', version: typeof version === 'string' ? version : '' };
 };
 
 const negotiateVersion = (params: unknown): string => {
@@ -88,7 +87,7 @@ const INTERNAL_OUTCOME: ToolOutcome = {
 };
 
 export const createMcpServer = (deps: McpServerDeps): McpServer => {
-  let client = UNKNOWN_CLIENT;
+  let client = UNNAMED_CLIENT;
 
   const runTool = async (tool: ToolDefinition, args: unknown): Promise<ToolOutcome> => {
     try {

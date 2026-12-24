@@ -81,6 +81,8 @@ const endsWithSegments = (path: Segments, entry: Segments): boolean =>
 
 const equalsSegments = (path: Segments, entry: Segments): boolean => entry.length === path.length && startsWithSegments(path, entry);
 
+export const isSamePath = (left: string, right: string): boolean => equalsSegments(judgedEntrySegments(left), judgedEntrySegments(right));
+
 const beginsWithFileScheme = (segment: string | undefined): boolean => segment !== undefined && judged(segment).startsWith(FILE_SCHEME);
 
 const formRefusal = (path: string): BridgeError | undefined => {
@@ -108,7 +110,7 @@ const extensionOf = (fileName: string): string | undefined => {
   return dot === -1 ? undefined : fileName.slice(dot + 1);
 };
 
-const hasExtension = (fileName: string | undefined, allowed: readonly string[]): boolean => {
+export const hasExtension = (fileName: string | undefined, allowed: readonly string[]): boolean => {
   const extension = fileName === undefined ? undefined : extensionOf(fileName);
   return extension !== undefined && allowed.includes(extension.toLowerCase());
 };
@@ -230,6 +232,11 @@ const realPathOf = (segments: Segments, fs: RealPathPort): Result<RealPath, Brid
     if (location.kind === 'real') return ok({ path: joinPath(location.path, segments.slice(located)), located });
   }
   return ok({ path: joinPath(fs.vaultRoot, segments), located: 0 });
+};
+
+export const realPlace = (path: string, fs: RealPathPort): string | null => {
+  const real = realPathOf(entrySegments(path), fs);
+  return real.ok ? judgedEntrySegments(real.value.path).join('/') : null;
 };
 
 const linkedFolderRefusal = (

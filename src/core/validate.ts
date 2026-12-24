@@ -59,10 +59,11 @@ export const oneOf = <const T extends readonly string[]>(options: T): Validator<
 };
 
 export const listOf =
-  <T>(item: Validator<T>, max: number): Validator<readonly T[]> =>
+  <T>(item: Validator<T>, max: number, min = 0): Validator<readonly T[]> =>
   (value, at) => {
     if (!isList(value)) return refuse(at, 'must be a list');
     if (value.length > max) return refuse(at, `must hold at most ${max} items`);
+    if (value.length < min) return refuse(at, `must hold at least ${min} items`);
     const items: T[] = [];
     for (const [index, entry] of value.entries()) {
       const checked = item(entry, `${at}[${index}]`);

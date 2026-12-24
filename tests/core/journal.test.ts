@@ -14,6 +14,7 @@ const entryOf = (count: number, changes: Partial<NewJournalEntry> = {}): NewJour
   id: idOf(count),
   time: new Date(count * 1000).toISOString(),
   client: 'agent-one',
+  session: '0123456789ab',
   method: 'notes.append',
   path: `Notes/n${count}.md`,
   created: false,
@@ -170,7 +171,7 @@ describe('isUndoable', () => {
 });
 
 describe('levels', () => {
-  const readMethods: readonly Exclude<Method, 'hello'>[] = ['vault.info', 'notes.list', 'notes.search', 'notes.read', 'notes.open', 'changes.list'];
+  const readMethods: readonly Exclude<Method, 'hello'>[] = ['vault.info', 'notes.list', 'notes.search', 'notes.read', 'notes.open', 'changes.list', 'lessons.recall', 'lessons.review'];
   const editMethods: readonly Exclude<Method, 'hello'>[] = [
     'notes.create',
     'notes.append',
@@ -178,6 +179,8 @@ describe('levels', () => {
     'notes.replace',
     'notes.setProperty',
     'changes.undo',
+    'lessons.remember',
+    'lessons.mark',
   ];
 
   it.each(readMethods)('%s needs the read level', (method) => {

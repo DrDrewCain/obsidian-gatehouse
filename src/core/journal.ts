@@ -5,6 +5,7 @@ export type JournalEntry = {
   readonly id: string;
   readonly time: string;
   readonly client: string;
+  readonly session: string;
   readonly method: Method;
   readonly path: string;
   readonly created: boolean;

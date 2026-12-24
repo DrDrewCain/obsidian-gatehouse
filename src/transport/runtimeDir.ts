@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { Stats } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { LIMITS } from '../shared/protocol';
 import { err, ok } from '../shared/result';
 import type { Result } from '../shared/result';
 
@@ -71,13 +72,29 @@ export const ensureRuntimeDir = (runtimeDir: string, uid: number): Result<true, 
   return checkRuntimeDir(runtimeDir, uid);
 };
 
-export const checkOwnedFile = (file: string, uid: number): Result<true, string> => {
+type Kind = { readonly isWanted: (stats: Stats) => boolean; readonly linkNoun: string; readonly wanted: string };
+
+const FILE_KIND: Kind = { isWanted: (stats) => stats.isFile(), linkNoun: 'file', wanted: 'a regular file' };
+const SOCKET_KIND: Kind = { isWanted: (stats) => stats.isSocket(), linkNoun: 'socket', wanted: 'a socket' };
+
+const checkOwnedEntry = (file: string, uid: number, kind: Kind): Result<true, string> => {
   const stats = statWithoutFollowing(file);
   if (!stats.ok) return stats;
   if (stats.value === undefined) return err(`${file} does not exist.`);
-  if (stats.value.isSymbolicLink()) return err(`${file} is a symbolic link, not a file.`);
-  if (!stats.value.isFile()) return err(`${file} is not a regular file.`);
+  if (stats.value.isSymbolicLink()) return err(`${file} is a symbolic link, not a ${kind.linkNoun}.`);
+  if (!kind.isWanted(stats.value)) return err(`${file} is not ${kind.wanted}.`);
   return checkOwnership(file, stats.value, uid);
+};
+
+export const checkOwnedFile = (file: string, uid: number): Result<true, string> => checkOwnedEntry(file, uid, FILE_KIND);
+
+export const checkOwnedSocket = (file: string, uid: number): Result<true, string> => checkOwnedEntry(file, uid, SOCKET_KIND);
+
+export const checkSocketPath = (socketPath: string): Result<true, string> => {
+  if (!isAbsolute(socketPath)) return err('The socket path must be an absolute path.');
+  const bytes = Buffer.byteLength(socketPath, 'utf8');
+  if (bytes <= LIMITS.socketPathMaxBytes) return ok(true);
+  return err(`The socket path is too long: ${bytes} bytes, at most ${LIMITS.socketPathMaxBytes}.`);
 };
 
 const removeTemporary = (temporary: string): void => {

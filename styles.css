@@ -1,0 +1,227 @@
+.gatehouse-live {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+}
+
+.gatehouse-live .gatehouse-heading {
+  margin: var(--size-4-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+}
+
+.gatehouse-live ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gatehouse-client,
+.gatehouse-gone,
+.gatehouse-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-2);
+  margin: 0;
+  padding: var(--size-4-1) 0;
+}
+
+.gatehouse-client,
+.gatehouse-gone {
+  flex-wrap: wrap;
+}
+
+.gatehouse-gone {
+  opacity: 0.6;
+}
+
+.gatehouse-line {
+  border-bottom: var(--border-width) solid var(--background-modifier-border);
+}
+
+.gatehouse-dot {
+  flex: none;
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--background-modifier-border);
+}
+
+.gatehouse-name {
+  flex: none;
+  max-width: 40%;
+  overflow-wrap: anywhere;
+  font-weight: var(--font-semibold);
+}
+
+.gatehouse-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gatehouse-words {
+  white-space: pre-wrap;
+}
+
+.gatehouse-place {
+  display: block;
+}
+
+.gatehouse-doing,
+.gatehouse-empty {
+  min-width: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.gatehouse-refused .gatehouse-text {
+  color: var(--text-error);
+}
+
+.gatehouse-live button.gatehouse-path {
+  display: inline;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-accent);
+  font-size: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: var(--cursor-link);
+}
+
+.gatehouse-live button.gatehouse-path:hover {
+  color: var(--text-accent-hover);
+  text-decoration: underline;
+}
+
+.gatehouse-live button.gatehouse-path:focus-visible {
+  box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.gatehouse-live button.gatehouse-undo {
+  flex: none;
+  height: auto;
+  padding: var(--size-2-1) var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+}
+
+.gatehouse-colour-0 {
+  background-color: #ff9d3c;
+}
+
+.gatehouse-colour-1 {
+  background-color: #2fd0ff;
+}
+
+.gatehouse-colour-2 {
+  background-color: #b77bff;
+}
+
+.gatehouse-colour-3 {
+  background-color: #8fe04a;
+}
+
+.gatehouse-colour-4 {
+  background-color: #ff74c4;
+}
+
+.gatehouse-colour-5 {
+  background-color: #ffe04d;
+}
+
+.gatehouse-colour-6 {
+  background-color: #4de0b0;
+}
+
+.gatehouse-colour-7 {
+  background-color: #7d9bff;
+}
+
+.gatehouse-note,
+.gatehouse-entries {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+p.gatehouse-from-note {
+  padding-inline-start: var(--size-4-2);
+  border-inline-start: 2px solid var(--background-modifier-border);
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.gatehouse-adoption {
+  max-height: 50vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.gatehouse-own {
+  margin-top: var(--size-4-2);
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+}
+
+.gatehouse-own p {
+  margin: var(--size-4-1) 0;
+}
+
+p.gatehouse-note {
+  margin: var(--size-4-1) 0;
+}
+
+.gatehouse-levels,
+.gatehouse-entries {
+  margin: 0 0 var(--size-4-2);
+  padding-inline-start: var(--size-4-4);
+}
+
+.gatehouse-entry {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.gatehouse-code {
+  margin: 0 0 var(--size-4-2);
+  padding: var(--size-4-2);
+  border: var(--border-width) solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.workspace-leaf-content[data-type='gatehouse-brain'] .view-content {
+  --brain-font: var(--font-interface);
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+
+.gatehouse-fault {
+  position: absolute;
+  inset: var(--size-4-4) var(--size-4-4) auto;
+  margin: 0;
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  background-color: #05070d;
+  color: #dfe5f2;
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
