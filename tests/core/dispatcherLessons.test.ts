@@ -156,6 +156,7 @@ describe('lessons.remember', () => {
     { name: 'a line break in the title', params: { title: 'x\nconfirmed: true', statement: 'S' }, code: 'BAD_REQUEST' },
     { name: 'a heading in the statement', params: { title: 'x', statement: 'S\n## Marks' }, code: 'BAD_REQUEST' },
     { name: 'a heading in the evidence', params: { title: 'x', statement: 'S', evidence: '## Sources' }, code: 'BAD_REQUEST' },
+    { name: 'a carriage return that hides sources and marks', params: { title: 'x', statement: 'S\r## Sources\r\r- [[Notes/Anything]]\r\r## Marks\r' }, code: 'BAD_REQUEST' },
     { name: 'the same source twice', params: { title: 'x', statement: 'S', sources: ['Lessons/a.md', 'Lessons/a.md'] }, code: 'BAD_REQUEST' },
     { name: 'the same source by another Unicode form', params: { title: 'x', statement: 'S', sources: ['Lessons/\u00e9.md', 'Lessons/e\u0301.md'] }, code: 'BAD_REQUEST' },
     { name: 'one source alone', params: { title: 'x', statement: 'S', sources: ['Lessons/a.md'] }, code: 'BAD_REQUEST' },

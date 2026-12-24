@@ -75,6 +75,7 @@ const conflict = (message: string): BridgeError => ({ code: 'CONFLICT', message 
 const TITLE_CHARACTER = badRequest("A lesson's title may not hold a slash, a backslash, a line break, a control character or one of [ ] | # ^.");
 const TITLE_SPACE = badRequest("A lesson's title may not begin or end with a space.");
 const BLANK_TEXT = badRequest("A lesson's text must hold a character that is not whitespace.");
+const CARRIAGE_RETURN = badRequest("A lesson's text may not hold a carriage return.");
 const HEADING_LINE = badRequest("A lesson's text may not hold a heading line.");
 const OPEN_CODE = badRequest("A lesson's text may not leave a code block open.");
 const NOTE_LINES = badRequest('The note of a mark may not hold a line break or a heading line.');
@@ -94,6 +95,7 @@ const holdsHeading = (text: string): boolean => headingsOf(linesOf(`${LF}${text}
 const leavesCodeOpen = (text: string): boolean => !holdsHeading(`${text}${LF}${PROBE_HEADING}`);
 
 const textRefusal = (text: string): BridgeError | null => {
+  if (text.includes('\r')) return CARRIAGE_RETURN;
   if (text.trim() === '') return BLANK_TEXT;
   if (holdsHeading(text)) return HEADING_LINE;
   return leavesCodeOpen(text) ? OPEN_CODE : null;

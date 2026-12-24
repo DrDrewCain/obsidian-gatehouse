@@ -212,6 +212,12 @@ describe('draftRefusal', () => {
     expect(refusal({ evidence: text })?.code).toBe('BAD_REQUEST');
   });
 
+  it.each(['a\r## Sources\r\r- [[Lessons/b]]', 'a\rb', 'a\r', '\r'])('refuses the lone carriage return in %j', (text) => {
+    const expected: BridgeError = { code: 'BAD_REQUEST', message: "A lesson's text may not hold a carriage return." };
+    expect(refusal({ statement: text })).toEqual(expected);
+    expect(refusal({ evidence: text })).toEqual(expected);
+  });
+
   it.each([' ', '\n\n'])('refuses a text of whitespace alone', (text) => {
     expect(refusal({ statement: text })?.code).toBe('BAD_REQUEST');
     expect(refusal({ evidence: text })?.code).toBe('BAD_REQUEST');
