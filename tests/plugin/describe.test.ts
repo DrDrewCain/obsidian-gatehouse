@@ -49,6 +49,13 @@ describe('the words for an event', () => {
   });
 });
 
+describe('a path with a character of no width', () => {
+  it('does not show as the path of another note', () => {
+    const path = `Notes/Plan${String.fromCodePoint(0x200b)}.md`;
+    expect(describeResult(resultEvent({ method: 'notes.create', path }))).toBe('created Notes/Plan<U+200B>.md');
+  });
+});
+
 describe('visible', () => {
   it.each([
     [0x202e, '<U+202E>'],
@@ -56,14 +63,23 @@ describe('visible', () => {
     [0x0a, '<U+000A>'],
     [0x2028, '<U+2028>'],
     [0x61c, '<U+061C>'],
+    [0x200b, '<U+200B>'],
+    [0x200c, '<U+200C>'],
+    [0x200d, '<U+200D>'],
+    [0x2060, '<U+2060>'],
+    [0xad, '<U+00AD>'],
+    [0xfeff, '<U+FEFF>'],
+    [0x180e, '<U+180E>'],
   ])('writes the character %i as %s', (code, shown) => {
     expect(visible(`a${String.fromCodePoint(code)}b`)).toBe(`a${shown}b`);
   });
 
-  it.each([
-    ['a gear with its variation selector', String.fromCodePoint(0x2699, 0xfe0f)],
-    ['three emoji joined into one', String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)],
-  ])('leaves %s as it is', (_name, text) => {
-    expect(visible(text)).toBe(text);
+  it('leaves a gear with its variation selector as it is', () => {
+    const gear = String.fromCodePoint(0x2699, 0xfe0f);
+    expect(visible(gear)).toBe(gear);
+  });
+
+  it('shows the joiners of an emoji made of several', () => {
+    expect(visible(String.fromCodePoint(0x1f468, 0x200d, 0x1f467))).toBe(`${String.fromCodePoint(0x1f468)}<U+200D>${String.fromCodePoint(0x1f467)}`);
   });
 });
