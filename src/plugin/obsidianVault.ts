@@ -1,4 +1,4 @@
-import { FileSystemAdapter, MarkdownView, TFile, TFolder, normalizePath } from 'obsidian';
+import { FileSystemAdapter, MarkdownView, TFile, TFolder, View, normalizePath } from 'obsidian';
 import type { App, TAbstractFile, WorkspaceLeaf } from 'obsidian';
 import { READ_EXTENSIONS } from '../core/pathPolicy';
 import type { ModifyOutcome, NoteStat, RealPathPort, VaultPort } from '../core/ports';
@@ -127,6 +127,14 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     return keptTab;
   };
 
+  const isPersonIn = (tab: WorkspaceLeaf): boolean =>
+    app.workspace.getActiveViewOfType(View)?.leaf === tab || app.workspace.getMostRecentLeaf() === tab;
+
+  const tabForAgent = (): WorkspaceLeaf => {
+    if (keptTab !== null && isPersonIn(keptTab)) keptTab = null;
+    return ownTab();
+  };
+
   return {
     name: app.vault.getName(),
     listNotes: () => app.vault.getFiles().filter(isNote).map(statOf),
@@ -170,7 +178,7 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     open: async (path, heading) => {
       const file = noteAt(path);
       const place = heading === null ? {} : { eState: { subpath: `#${heading}` } };
-      await ownTab().openFile(file, { active: false, ...place });
+      await tabForAgent().openFile(file, { active: false, ...place });
     },
     show: async (path) => {
       const file = noteAt(path);

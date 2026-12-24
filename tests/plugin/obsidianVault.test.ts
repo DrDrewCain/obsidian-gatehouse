@@ -505,6 +505,47 @@ describe('createObsidianVault: the one tab Gatehouse opens notes in', () => {
     expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/b.md', active: false }]);
   });
 
+  it('open leaves the kept tab alone while the person is in it, and the next opens reuse one new tab', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', null);
+    controls.activateTab('Notes/a.md');
+    const taken = [{ ...PERSONS_TAB, active: false }, { path: 'Notes/a.md', active: true }];
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs()).toStrictEqual([...taken, { path: 'Notes/b.md', active: false }]);
+    await vault.open('Notes/mine.md', null);
+    expect(controls.tabs()).toStrictEqual([...taken, { path: 'Notes/mine.md', active: false }]);
+  });
+
+  it('ten opens at once while the person is in the kept tab make one new tab', async () => {
+    const { controls, vault } = working();
+    await vault.show('Notes/a.md');
+    await Promise.all(Array.from({ length: 10 }, () => vault.open('Notes/b.md', null)));
+    expect(controls.tabs()).toStrictEqual([{ ...PERSONS_TAB, active: false }, { path: 'Notes/a.md', active: true }, { path: 'Notes/b.md', active: false }]);
+  });
+
+  it('open leaves the kept tab alone when the person went from it to a sidebar', async () => {
+    const { controls, vault } = working();
+    await vault.show('Notes/a.md');
+    controls.activateSidebar();
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs().map(({ path }) => path)).toStrictEqual(['Notes/mine.md', 'Notes/a.md', 'Notes/b.md']);
+  });
+
+  it('open leaves the kept tab alone when the person moved it to a sidebar and is in it', async () => {
+    const { controls, vault } = working();
+    await vault.show('Notes/a.md');
+    controls.moveToSidebar('Notes/a.md');
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs().map(({ path }) => path)).toStrictEqual(['Notes/mine.md', 'Notes/b.md']);
+  });
+
+  it('show uses the kept tab while the person is in it', async () => {
+    const { controls, vault } = working();
+    await vault.show('Notes/a.md');
+    await vault.show('Notes/b.md');
+    expect(controls.tabs()).toStrictEqual([{ ...PERSONS_TAB, active: false }, { path: 'Notes/b.md', active: true }]);
+  });
+
   it('a tab the person closed is replaced by one new tab', async () => {
     const { controls, vault } = working();
     await vault.open('Notes/a.md', null);

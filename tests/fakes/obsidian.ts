@@ -14,6 +14,8 @@ export type AppControls = {
   readonly answerLookup: (asked: string, answeredPath: string) => void;
   readonly showInView: (path: string, typed: string | null) => void;
   readonly activateTab: (path: string) => void;
+  readonly activateSidebar: () => void;
+  readonly moveToSidebar: (path: string) => void;
   readonly closeTab: (path: string) => void;
   readonly tabs: () => readonly Tab[];
   readonly failProcess: (error: Error) => void;
@@ -53,6 +55,8 @@ type Store = {
   readonly lookupAnswers: Map<string, string>;
   readonly leaves: WorkspaceLeaf[];
   activeLeaf: WorkspaceLeaf | null;
+  recentLeaf: WorkspaceLeaf | null;
+  readonly sidebar: Set<WorkspaceLeaf>;
   basePath: string;
   processFailure: Error | null;
   trashAnswer: TrashAnswer;
@@ -410,22 +414,29 @@ export class FileManager {
   }
 }
 
-class EmptyView {
-  getViewType(): string {
-    return 'empty';
-  }
-}
-
-export class MarkdownView {
+export class View {
   leaf: WorkspaceLeaf;
-  file: TFile | null = null;
-  typed: string | null = null;
 
   constructor(leaf: WorkspaceLeaf) {
     this.leaf = leaf;
   }
 
   getViewType(): string {
+    return '';
+  }
+}
+
+class EmptyView extends View {
+  override getViewType(): string {
+    return 'empty';
+  }
+}
+
+export class MarkdownView extends View {
+  file: TFile | null = null;
+  typed: string | null = null;
+
+  override getViewType(): string {
     return 'markdown';
   }
 
@@ -439,6 +450,11 @@ export class MarkdownView {
   }
 }
 
+const activate = (store: Store, leaf: WorkspaceLeaf): void => {
+  store.activeLeaf = leaf;
+  if (!store.sidebar.has(leaf)) store.recentLeaf = leaf;
+};
+
 const leafStores = new WeakMap<WorkspaceLeaf, Store>();
 
 const storeOfLeaf = (leaf: WorkspaceLeaf): Store => {
@@ -448,7 +464,7 @@ const storeOfLeaf = (leaf: WorkspaceLeaf): Store => {
 };
 
 export class WorkspaceLeaf {
-  view: MarkdownView | ItemView | EmptyView = new EmptyView();
+  view: MarkdownView | ItemView | EmptyView = new EmptyView(this);
 
   constructor(store: Store) {
     leafStores.set(this, store);
@@ -458,6 +474,7 @@ export class WorkspaceLeaf {
     const store = storeOfLeaf(this);
     store.leaves.splice(store.leaves.indexOf(this), 1);
     if (store.activeLeaf === this) store.activeLeaf = null;
+    if (store.recentLeaf === this) store.recentLeaf = null;
   }
 
   async openFile(file: TFile, openState?: Record<string, unknown>): Promise<void> {
@@ -466,7 +483,7 @@ export class WorkspaceLeaf {
     const view = new MarkdownView(this);
     view.file = heldFile(store, file);
     this.view = view;
-    if (openState?.['active'] !== false) store.activeLeaf = this;
+    if (openState?.['active'] !== false) activate(store, this);
   }
 
   async setViewState(state: { readonly type: string }): Promise<void> {
@@ -481,17 +498,8 @@ export class WorkspaceLeaf {
   }
 }
 
-export class ItemView {
-  leaf: WorkspaceLeaf;
+export class ItemView extends View {
   readonly contentEl: FakeElement = new FakeDocument().createElement('div');
-
-  constructor(leaf: WorkspaceLeaf) {
-    this.leaf = leaf;
-  }
-
-  getViewType(): string {
-    return '';
-  }
 
   async onOpen(): Promise<void> {
     return undefined;
@@ -520,6 +528,15 @@ export class Workspace {
     return leaf;
   }
 
+  getActiveViewOfType<T extends View>(type: abstract new (leaf: WorkspaceLeaf) => T): T | null {
+    const view = this.#store.activeLeaf?.view;
+    return view instanceof type ? view : null;
+  }
+
+  getMostRecentLeaf(): WorkspaceLeaf | null {
+    return this.#store.recentLeaf;
+  }
+
   onLayoutReady(callback: () => unknown): void {
     if (this.#store.layoutReady) callback();
     else this.#store.layoutCallbacks.push(callback);
@@ -537,6 +554,7 @@ export class Workspace {
     record(this.#store, 'getRightLeaf', null, String(split));
     const leaf = new WorkspaceLeaf(this.#store);
     this.#store.leaves.push(leaf);
+    this.#store.sidebar.add(leaf);
     return leaf;
   }
 
@@ -568,6 +586,8 @@ const createStore = (): Store => ({
   lookupAnswers: new Map(),
   leaves: [],
   activeLeaf: null,
+  recentLeaf: null,
+  sidebar: new Set(),
   basePath: DEFAULT_BASE_PATH,
   processFailure: null,
   trashAnswer: 'true',
@@ -653,10 +673,21 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   },
   showInView: (path, typed) => showPath(store, path, typed),
   activateTab: (path) => {
-    store.activeLeaf = tabShowing(store, path);
+    activate(store, tabShowing(store, path));
+  },
+  activateSidebar: () => {
+    const leaf = new WorkspaceLeaf(store);
+    store.sidebar.add(leaf);
+    store.leaves.push(leaf);
+    activate(store, leaf);
+  },
+  moveToSidebar: (path) => {
+    const leaf = tabShowing(store, path);
+    store.sidebar.add(leaf);
+    if (store.recentLeaf === leaf) store.recentLeaf = null;
   },
   closeTab: (path) => tabShowing(store, path).detach(),
-  tabs: () => store.leaves.map((leaf) => ({ path: pathShownIn(leaf), active: leaf === store.activeLeaf })),
+  tabs: () => store.leaves.filter((leaf) => !store.sidebar.has(leaf)).map((leaf) => ({ path: pathShownIn(leaf), active: leaf === store.activeLeaf })),
   failProcess: (error) => {
     store.processFailure = error;
   },
