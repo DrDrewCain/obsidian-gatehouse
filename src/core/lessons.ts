@@ -14,6 +14,7 @@ export type LessonDraft = {
   readonly sources: readonly string[];
   readonly level: number;
   readonly by: string;
+  readonly session: string;
   readonly created: string;
 };
 export type Tally = { readonly helped: number; readonly wrong: number; readonly retired: boolean };
@@ -24,12 +25,13 @@ export type Lesson = Tally & {
   readonly level: number;
   readonly confirmed: boolean;
   readonly by: string;
+  readonly session: string | null;
   readonly created: number | null;
   readonly helpedAt: number | null;
   readonly sources: readonly string[];
 };
 export type LessonNote = { readonly path: string; readonly mtime: number; readonly lesson: Lesson };
-export type LessonMark = { readonly client: string; readonly verdict: Verdict; readonly note: string | null; readonly time: string };
+export type LessonMark = { readonly client: string; readonly session: string; readonly verdict: Verdict; readonly note: string | null; readonly time: string };
 export type ScoredLesson = RecalledLesson;
 export type ReviewCandidate = ReviewedLesson & { readonly words: ReadonlySet<string> };
 export type ReviewEntry = { readonly candidate: ReviewCandidate | null; readonly names: readonly string[] };
@@ -60,7 +62,7 @@ const TIME = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]
 const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/u;
 const LINK = /\[\[([^[\]]+)\]\]/gu;
 const LINK_SUFFIX = /[|#]/u;
-const MARK_LINE = /^\s*[-*+]\s+\S+\s+(.*)$/su;
+const MARK_LINE = /^\s*[-*+]\s+\S+\s(?:[^:]*\s)?([0-9a-f]{12}) (?:helped|wrong)(?::|\s*$)/u;
 const TITLE_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}/\\[\]|#^]/u;
 const LINE_BREAK = /[\n\v\f\r\u0085\p{Zl}\p{Zp}]/u;
 const NOT_WORD = /[^\p{L}\p{N}]+/u;
@@ -81,8 +83,8 @@ const SOURCE_NOT_A_LESSON = conflict('Every source must be a lesson.');
 const SOURCE_RETIRED = conflict('A retired lesson cannot be a source.');
 const SOURCE_LEVELS = conflict('All sources must have the same level.');
 const SOURCE_TOP_LEVEL = conflict(`A lesson of level ${LIMITS.lessonLevelMax} cannot be a source.`);
-const ALREADY_MARKED = conflict('This client has already marked this lesson.');
-const OWN_LESSON = conflict('A client cannot mark its own lesson as having helped.');
+const ALREADY_MARKED = conflict('This session has already marked this lesson.');
+const OWN_LESSON = conflict('A session cannot mark its own lesson as having helped.');
 const MARKS_HIDDEN = conflict('The note leaves a code block open, so a mark in it could not be read.');
 
 export const tidyText = (text: string): string => text.split(CRLF).join(LF).replace(TRAILING_LINE_FEEDS, '');
@@ -119,6 +121,7 @@ export const lessonText = (draft: LessonDraft): string => {
     'confirmed: false',
     'retired: false',
     `by: ${JSON.stringify(draft.by)}`,
+    `session: ${JSON.stringify(draft.session)}`,
     `created: ${JSON.stringify(draft.created)}`,
     FENCE,
     `# ${draft.title}`,
@@ -244,6 +247,7 @@ export const parseLesson = (path: string, text: string): Lesson | null => {
     level,
     confirmed: isTrueAt(block, 'confirmed'),
     by: textAt(block, 'by') ?? UNKNOWN_WRITER,
+    session: textAt(block, 'session'),
     created: timeAt(block, 'created'),
     helpedAt: timeAt(block, 'helped_at'),
     sources: level === 0 ? [] : (sectionNamed(lines, headings, SOURCES)?.lines ?? []).flatMap((line) => linkedPaths(line.text)),
@@ -292,13 +296,7 @@ const markEdit = (text: string, lineBreak: string, line: string): Edit => {
   return { start: at, end: at, text: `${last === undefined ? lineBreak : ''}${lineBreak}${line}` };
 };
 
-const isMarkOf = (client: string, line: Line): boolean => {
-  const said = MARK_LINE.exec(line.text)?.[1]?.trimEnd();
-  if (said === undefined) return false;
-  return [`${client} helped`, `${client} wrong`].some((mark) => said === mark || said.startsWith(`${mark}:`));
-};
-
-const isMarkedBy = (text: string, client: string): boolean => marksIn(text)?.lines.some((line) => isMarkOf(client, line)) ?? false;
+const isMarkedBy = (text: string, session: string): boolean => marksIn(text)?.lines.some((line) => MARK_LINE.exec(line.text)?.[1] === session) ?? false;
 
 const settingsFor = (tally: Tally, { verdict, time }: LessonMark): readonly Setting[] => {
   const after = { ...tally, [verdict]: tally[verdict] + 1 };
@@ -311,17 +309,17 @@ const settingsFor = (tally: Tally, { verdict, time }: LessonMark): readonly Sett
 };
 
 export const markLesson = (text: string, mark: LessonMark): Result<string, BridgeError> => {
-  const { client, verdict, note, time } = mark;
+  const { client, session, verdict, note, time } = mark;
   const lesson = parseLesson('', text);
   const block = blockOf(linesOf(text));
   if (lesson === null || block === null) return err(NOT_A_LESSON);
-  if (isMarkedBy(text, client)) return err(ALREADY_MARKED);
-  if (verdict === 'helped' && lesson.by === client) return err(OWN_LESSON);
+  if (isMarkedBy(text, session)) return err(ALREADY_MARKED);
+  if (verdict === 'helped' && lesson.session === session) return err(OWN_LESSON);
   const lineBreak = lineBreakOf(text);
   const settings = settingsFor(lesson, mark).map((setting) => settingEdit(block, lineBreak, setting));
-  const line = `- ${time} ${client} ${verdict}${note === null ? '' : `: ${note}`}`;
+  const line = `- ${time} ${client} ${session} ${verdict}${note === null ? '' : `: ${note}`}`;
   const marked = withEdits(text, [...settings, markEdit(text, lineBreak, line)]);
-  return isMarkedBy(marked, client) ? ok(marked) : err(MARKS_HIDDEN);
+  return isMarkedBy(marked, session) ? ok(marked) : err(MARKS_HIDDEN);
 };
 
 const matchShare = ({ title, statement, evidence }: Lesson, terms: readonly string[]): number => {

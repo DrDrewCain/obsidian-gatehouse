@@ -24,6 +24,9 @@ const CREATED = '2026-01-02T03:04:05.000Z';
 const NOW = Date.parse(CREATED);
 const DAY = 86400000;
 const PATH = 'Lessons/Retry once.md';
+const WRITER = 'aaaaaaaaaaaa';
+const READER = 'bbbbbbbbbbbb';
+const OTHER = 'cccccccccccc';
 const AWKWARD_NAME = 'a "b": c #d';
 
 const draft = (change: Partial<LessonDraft> = {}): LessonDraft => ({
@@ -33,6 +36,7 @@ const draft = (change: Partial<LessonDraft> = {}): LessonDraft => ({
   sources: [],
   level: 0,
   by: 'writer',
+  session: WRITER,
   created: CREATED,
   ...change,
 });
@@ -43,13 +47,15 @@ const parsed = (text: string, path = PATH): Lesson => {
   return lesson;
 };
 
-const mark = (change: Partial<LessonMark> = {}): LessonMark => ({ client: 'reader', verdict: 'helped', note: null, time: CREATED, ...change });
+const mark = (change: Partial<LessonMark> = {}): LessonMark => ({ client: 'reader', session: READER, verdict: 'helped', note: null, time: CREATED, ...change });
 
 const marked = (text: string, change: Partial<LessonMark> = {}): string => {
   const result = markLesson(text, mark(change));
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 };
+
+const sessionOf = (count: number): string => String(count).padStart(12, '0');
 
 const codeOf = (result: Result<unknown, BridgeError>): string | null => (result.ok ? null : result.error.code);
 
@@ -58,7 +64,7 @@ const block = (...lines: readonly string[]): string => `---\n${lines.join('\n')}
 describe('the text of a new lesson', () => {
   it('is exactly the block, the title and the statement', () => {
     expect(lessonText(draft())).toBe(
-      `---\ngatehouse: lesson\nlevel: 0\nhelped: 0\nwrong: 0\nconfirmed: false\nretired: false\nby: "writer"\ncreated: "${CREATED}"\n---\n# Retry once\n\nA flaky call works the second time.\n`,
+      `---\ngatehouse: lesson\nlevel: 0\nhelped: 0\nwrong: 0\nconfirmed: false\nretired: false\nby: "writer"\nsession: "${WRITER}"\ncreated: "${CREATED}"\n---\n# Retry once\n\nA flaky call works the second time.\n`,
     );
   });
 
@@ -82,10 +88,15 @@ describe('the text of a new lesson', () => {
       confirmed: false,
       retired: false,
       by: 'writer',
+      session: WRITER,
       created: NOW,
       helpedAt: null,
       sources,
     });
+  });
+
+  it('gives a lesson without a session none', () => {
+    expect(parsed(lessonText(draft()).replace(`session: "${WRITER}"\n`, '')).session).toBeNull();
   });
 
   it('keeps a client name that holds a double quote, a colon and a hash', () => {
@@ -238,51 +249,74 @@ describe('markLesson', () => {
   const TEXT = lessonText(draft());
 
   it('raises helped, sets helped_at and adds the line under Marks, and changes no other byte', () => {
-    const expected = `${TEXT.replace('helped: 0', 'helped: 1').replace(`created: "${CREATED}"\n`, `created: "${CREATED}"\nhelped_at: "2026-02-02T00:00:00.000Z"\n`)}\n## Marks\n\n- 2026-02-02T00:00:00.000Z reader helped: saved an hour\n`;
+    const expected = `${TEXT.replace('helped: 0', 'helped: 1').replace(`created: "${CREATED}"\n`, `created: "${CREATED}"\nhelped_at: "2026-02-02T00:00:00.000Z"\n`)}\n## Marks\n\n- 2026-02-02T00:00:00.000Z reader ${READER} helped: saved an hour\n`;
     expect(marked(TEXT, { note: 'saved an hour', time: '2026-02-02T00:00:00.000Z' })).toBe(expected);
   });
 
   it('adds the next line straight after the last, with everything after it as it was', () => {
     const first = `${marked(TEXT)}\n\n## Mine\n\nkept  \n`;
-    const second = marked(first, { client: 'other', verdict: 'wrong' });
-    expect(second).toBe(first.replace('wrong: 0', 'wrong: 1').replace(`${CREATED} reader helped\n`, `${CREATED} reader helped\n- ${CREATED} other wrong\n`));
+    const second = marked(first, { client: 'other', session: OTHER, verdict: 'wrong' });
+    expect(second).toBe(first.replace('wrong: 0', 'wrong: 1').replace(`${CREATED} reader ${READER} helped\n`, `${CREATED} reader ${READER} helped\n- ${CREATED} other ${OTHER} wrong\n`));
   });
 
   it('keeps CRLF line breaks, quotes, odd spacing and the properties of the person', () => {
     const text = `---\r\ntags: [a,  b]\r\ngatehouse: 'lesson'\r\nlevel: "0"\r\nconfirmed:   true\r\n---\r\n# T\r\n\r\nS`;
     expect(marked(text, { verdict: 'wrong' })).toBe(
-      `---\r\ntags: [a,  b]\r\ngatehouse: 'lesson'\r\nlevel: "0"\r\nconfirmed:   true\r\nwrong: 1\r\n---\r\n# T\r\n\r\nS\r\n\r\n## Marks\r\n\r\n- ${CREATED} reader wrong\r\n`,
+      `---\r\ntags: [a,  b]\r\ngatehouse: 'lesson'\r\nlevel: "0"\r\nconfirmed:   true\r\nwrong: 1\r\n---\r\n# T\r\n\r\nS\r\n\r\n## Marks\r\n\r\n- ${CREATED} reader ${READER} wrong\r\n`,
     );
   });
 
   it('fills an empty Marks section', () => {
-    expect(marked(`${TEXT}\n## Marks\n`, { verdict: 'wrong' })).toBe(`${TEXT.replace('wrong: 0', 'wrong: 1')}\n## Marks\n\n- ${CREATED} reader wrong\n`);
+    expect(marked(`${TEXT}\n## Marks\n`, { verdict: 'wrong' })).toBe(`${TEXT.replace('wrong: 0', 'wrong: 1')}\n## Marks\n\n- ${CREATED} reader ${READER} wrong\n`);
   });
 
   it('retires a lesson at three wrong and none helped, and not at three of each', () => {
-    const wrong = ['a', 'b', 'c'].reduce((text, client) => marked(text, { client, verdict: 'wrong' }), TEXT);
+    const wrong = [1, 2, 3].reduce((text, count) => marked(text, { session: sessionOf(count), verdict: 'wrong' }), TEXT);
     expect(parsed(wrong)).toMatchObject({ wrong: 3, retired: true });
-    const even = ['d', 'e', 'f'].reduce((text, client) => marked(text, { client }), TEXT);
-    const both = ['a', 'b', 'c'].reduce((text, client) => marked(text, { client, verdict: 'wrong' }), even);
+    const even = [4, 5, 6].reduce((text, count) => marked(text, { session: sessionOf(count) }), TEXT);
+    const both = [1, 2, 3].reduce((text, count) => marked(text, { session: sessionOf(count), verdict: 'wrong' }), even);
     expect(parsed(both)).toMatchObject({ helped: 3, wrong: 3, retired: false });
   });
 
-  it('refuses a second mark by the same client, whatever its verdict', () => {
-    const message = 'This client has already marked this lesson.';
-    expect(markLesson(marked(TEXT, { note: 'x' }), mark({ verdict: 'wrong' }))).toEqual(err({ code: 'CONFLICT', message }));
+  it('refuses a second mark by the same session, whatever its verdict and name', () => {
+    const message = 'This session has already marked this lesson.';
+    const once = marked(TEXT, { note: 'x' });
+    expect(markLesson(once, mark({ verdict: 'wrong' }))).toEqual(err({ code: 'CONFLICT', message }));
+    expect(markLesson(once, mark({ client: 'other' }))).toEqual(err({ code: 'CONFLICT', message }));
   });
 
-  it('tells apart two clients of which one name begins the other', () => {
-    const once = marked(TEXT, { client: 'a helped' });
-    expect(codeOf(markLesson(once, mark({ client: 'a' })))).toBeNull();
-    expect(codeOf(markLesson(marked(TEXT, { client: 'a' }), mark({ client: 'a helped' })))).toBeNull();
+  it('takes a mark from a later session of the same program', () => {
+    expect(parsed(marked(marked(TEXT), { session: OTHER }))).toMatchObject({ helped: 2 });
   });
 
-  it('refuses helped from the writer and takes wrong from it', () => {
-    const message = 'A client cannot mark its own lesson as having helped.';
-    expect(markLesson(TEXT, mark({ client: 'writer' }))).toEqual(err({ code: 'CONFLICT', message }));
-    expect(codeOf(markLesson(TEXT, mark({ client: 'writer', verdict: 'wrong' })))).toBeNull();
+  it('refuses helped from the session that wrote it and takes wrong from it', () => {
+    const message = 'A session cannot mark its own lesson as having helped.';
+    expect(markLesson(TEXT, mark({ session: WRITER }))).toEqual(err({ code: 'CONFLICT', message }));
+    expect(codeOf(markLesson(TEXT, mark({ session: WRITER, verdict: 'wrong' })))).toBeNull();
   });
+
+  it('takes helped from a later session of the program that wrote it, and from any for a lesson without a session', () => {
+    expect(codeOf(markLesson(TEXT, mark({ client: 'writer' })))).toBeNull();
+    expect(codeOf(markLesson(TEXT.replace(`session: "${WRITER}"\n`, ''), mark({ session: WRITER })))).toBeNull();
+  });
+
+  it.each([
+    { name: 'the old form', line: `- ${CREATED} reader helped` },
+    { name: 'the old form with a session in its note', line: `- ${CREATED} reader helped: like ${READER} helped` },
+    { name: 'another session with this one in its note', line: `- ${CREATED} other ${OTHER} wrong: not ${READER} helped: no` },
+    { name: 'a name that ends like a session', line: `- ${CREATED} agent ${READER} ${OTHER} helped` },
+    { name: 'a longer run of digits', line: `- ${CREATED} other 0${READER} helped` },
+    { name: 'no verdict', line: `- ${CREATED} other ${READER} helpful` },
+  ])('does not count a line for this session: $name', ({ line }) => {
+    expect(codeOf(markLesson(`${TEXT}\n## Marks\n\n${line}\n`, mark()))).toBeNull();
+  });
+
+  it.each([`- ${CREATED} two words 2 ${READER} helped`, `* ${CREATED} ${READER} helped ${READER} wrong: a: b`, `  - ${CREATED} reader ${READER} wrong  `])(
+    'counts %j for this session',
+    (line) => {
+      expect(codeOf(markLesson(`${TEXT}\n## Marks\n\n${line}\n`, mark()))).toBe('CONFLICT');
+    },
+  );
 
   it('refuses a note that is not a lesson, and one whose open code block would hide the marks', () => {
     expect(codeOf(markLesson('# A\n', mark()))).toBe('CONFLICT');

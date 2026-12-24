@@ -12,6 +12,6 @@ Agents can keep what they learn as small notes in one folder, `Lessons` unless y
 
 Through Gatehouse, a lesson note can be changed only with the lesson tools, or by undoing a change. `confirmed` is yours alone: no tool sets it.
 
-A client may mark a lesson once, and may not mark its own lesson as having helped. Clients are told apart by the names they give themselves, so these two rules stop accidents and laziness, not a program set on cheating. Every mark shows in the live panel, and you can undo it.
+Each connection to Gatehouse is a session with an id of its own, which a lesson and each mark in it name. A session may mark a lesson once, and may not mark its own lesson as having helped; a later session of the same program may. A program can open a new connection to mark again, so these two rules stop accidents and laziness, not a program set on cheating. Every mark shows in the live panel, and you can undo it.
 
 Licence: MIT.

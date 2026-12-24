@@ -6,7 +6,7 @@ import type { LessonDraft } from '../../src/core/lessons';
 import { isRecord } from '../../src/core/validate';
 import { LIMITS } from '../../src/shared/protocol';
 import { err, ok } from '../../src/shared/result';
-import { CLIENT, DEFAULT_POLICY, START, codeOf, createWorld } from './dispatcherWorld';
+import { CLIENT, DEFAULT_POLICY, START, codeOf, createWorld, sessionOf } from './dispatcherWorld';
 import type { Options, World } from './dispatcherWorld';
 
 const NOTE = '# A\n\nalpha\n';
@@ -61,7 +61,7 @@ const START_ISO = new Date(START).toISOString();
 const DAY = 86400000;
 
 const lesson = (change: Partial<LessonDraft> = {}): string =>
-  lessonText({ title: 'T', statement: 'Alpha beta gamma.', evidence: null, sources: [], level: 0, by: 'writer', created: START_ISO, ...change });
+  lessonText({ title: 'T', statement: 'Alpha beta gamma.', evidence: null, sources: [], level: 0, by: 'writer', session: sessionOf('writer'), created: START_ISO, ...change });
 
 const valueOf = (handled: Handled): Record<string, unknown> => {
   if (!handled.outcome.ok) throw new Error(handled.outcome.error.message);
@@ -137,7 +137,7 @@ describe('lessons.remember', () => {
   it('writes the lesson, gives its level and keeps the change, which an undo takes away', async () => {
     const world = createWorld();
     const handled = await world.handle('lessons.remember', { title: 'Retry once', statement: 'a\r\nb\n', evidence: 'Seen.' });
-    const text = lesson({ title: 'Retry once', statement: 'a\nb', evidence: 'Seen.', by: CLIENT });
+    const text = lesson({ title: 'Retry once', statement: 'a\nb', evidence: 'Seen.', by: CLIENT, session: sessionOf(CLIENT) });
     expect(world.vault.contents()).toEqual({ 'Lessons/Retry once.md': text });
     expect(handled.outcome).toEqual(ok({ path: 'Lessons/Retry once.md', changeId: handled.changeId, sha256: sha256Hex(text), level: 0 }));
     expect(world.dispatcher.changes(5)).toMatchObject([{ id: handled.changeId, method: 'lessons.remember', path: 'Lessons/Retry once.md', client: CLIENT, undoable: true }]);
@@ -189,7 +189,7 @@ describe('lessons.remember', () => {
     const world = createWorld({ notes: { 'Lessons/a.md': lesson(), 'Lessons/b.md': lesson() } });
     const handled = await world.handle('lessons.remember', { title: 'Wide', statement: 'S', sources: ['Lessons/b.md', 'Lessons/a.md'] });
     expect(valueOf(handled)['level']).toBe(1);
-    expect(contentOf(world, 'Lessons/Wide.md')).toBe(lesson({ title: 'Wide', statement: 'S', level: 1, by: CLIENT, sources: ['Lessons/b.md', 'Lessons/a.md'] }));
+    expect(contentOf(world, 'Lessons/Wide.md')).toBe(lesson({ title: 'Wide', statement: 'S', level: 1, by: CLIENT, session: sessionOf(CLIENT), sources: ['Lessons/b.md', 'Lessons/a.md'] }));
   });
 
   it('is refused where the person protects the folder', async () => {
@@ -209,7 +209,7 @@ describe('lessons.mark', () => {
     const before = lesson().replace('confirmed: false', 'confirmed: true');
     const world = createWorld({ notes: { [PATH]: before } });
     const handled = await mark(world, 'reader', 'helped', { note: 'saved time' });
-    const after = `${before.replace('helped: 0', 'helped: 1').replace(`created: "${START_ISO}"\n`, `created: "${START_ISO}"\nhelped_at: "${START_ISO}"\n`)}\n## Marks\n\n- ${START_ISO} reader helped: saved time\n`;
+    const after = `${before.replace('helped: 0', 'helped: 1').replace(`created: "${START_ISO}"\n`, `created: "${START_ISO}"\nhelped_at: "${START_ISO}"\n`)}\n## Marks\n\n- ${START_ISO} reader ${sessionOf('reader')} helped: saved time\n`;
     expect(contentOf(world, PATH)).toBe(after);
     expect(handled.outcome).toEqual(ok({ path: PATH, changeId: handled.changeId, sha256: sha256Hex(after), helped: 1, wrong: 0, retired: false }));
     expect(world.dispatcher.changes(5)).toMatchObject([{ method: 'lessons.mark', path: PATH, client: 'reader' }]);
@@ -223,6 +223,15 @@ describe('lessons.mark', () => {
     for (const client of ['a', 'b', 'c']) retired.push(valueOf(await mark(world, client, 'wrong'))['retired']);
     expect(retired).toEqual([false, false, true]);
     expect(await recalledPaths(world)).toEqual([]);
+  });
+
+  it('takes helped once from each later session of the program that wrote the lesson', async () => {
+    const world = createWorld();
+    const session = (id: string) => ({ name: 'agent', session: id.repeat(12) });
+    const helped = (id: string): Promise<Handled> => world.handle('lessons.mark', { path: PATH, verdict: 'helped' }, session(id));
+    await world.handle('lessons.remember', { title: 'a', statement: 'S' }, session('1'));
+    expect([await helped('1'), await helped('2'), await helped('3'), await helped('2')].map(codeOf)).toEqual(['CONFLICT', null, null, 'CONFLICT']);
+    expect(contentOf(world, PATH)).toContain('helped: 2\n');
   });
 
   it('is CONFLICT for a second mark and for helped from the writer, and takes wrong from the writer', async () => {

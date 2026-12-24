@@ -372,11 +372,11 @@ describe('the built launcher with a bridge', () => {
     expect(reply.texts[1]).toBe(NOTE);
   });
 
-  it('remembers a lesson, recalls it, takes the mark of a second client and recalls its counts', async () => {
+  it('remembers a lesson, recalls it, takes the mark of a second session of the same program and recalls its counts', async () => {
     const made = makeWorld();
     await startBridge(made);
     const writer = await launch(made, fakeVaultArgs(made), {}, 'writer');
-    const reader = await launch(made, fakeVaultArgs(made), {}, 'reader');
+    const reader = await launch(made, fakeVaultArgs(made), {}, 'writer');
     const remembered = await writer.call('remember_lesson', { title: 'Retry once', statement: 'A flaky call works the second time.', evidence: 'Seen twice.' });
     expect(JSON.parse(firstText(remembered))).toMatchObject({ path: 'Lessons/Retry once.md', level: 0 });
     const recalled = await reader.call('recall_lessons', { query: 'flaky' });

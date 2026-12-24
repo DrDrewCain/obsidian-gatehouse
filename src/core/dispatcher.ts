@@ -471,7 +471,7 @@ const levelAbove = async (context: Context, folder: string, sources: readonly st
 const rememberLesson = async (context: Context, folder: string, path: string, parts: LessonParts, sources: readonly string[]): Promise<Done<RememberResult>> => {
   const level = await levelAbove(context, folder, sources);
   if (!level.ok) return refusal(level.error);
-  const text = lessonText({ ...parts, sources, level: level.value, by: context.asker.name, created: timeOf(context.deps.clock) });
+  const text = lessonText({ ...parts, sources, level: level.value, by: context.asker.name, session: context.asker.session, created: timeOf(context.deps.clock) });
   return withResult(await createNote(context, 'lessons.remember', path, text), (written) => ({ ...written, level: level.value }));
 };
 
@@ -496,7 +496,7 @@ const admitMark = (context: Context, folder: string, params: MarkParams): Result
   const path = checkPath(params.path, 'write', deps.policy(), deps.fs);
   if (!path.ok) return path;
   if (!isInScope(path.value, folder, true)) return err(NOT_IN_LESSONS);
-  const marking: Change = (current) => markLesson(current, { client: asker.name, verdict, note, time: timeOf(deps.clock) });
+  const marking: Change = (current) => markLesson(current, { client: asker.name, session: asker.session, verdict, note, time: timeOf(deps.clock) });
   return ok({ path: path.value, heading: null, run: () => changeNote(context, 'lessons.mark', path.value, marking, asMarked) });
 };
 

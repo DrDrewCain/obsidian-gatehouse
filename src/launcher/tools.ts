@@ -277,7 +277,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: 'mark_lesson',
     title: 'Mark lesson',
-    description: 'Say that a recalled lesson helped or was wrong, once for each lesson; a client cannot mark its own lesson as having helped. Needs level edit.',
+    description: 'Say that a recalled lesson helped or was wrong, once for each lesson; a session cannot mark its own lesson as having helped. Needs level edit.',
     inputSchema: objectOf(
       {
         path: pathField('Path of the lesson, as recall_lessons gives it.'),
