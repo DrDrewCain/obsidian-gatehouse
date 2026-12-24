@@ -3,7 +3,7 @@ import { createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Handled } from '../../src/core/dispatcher';
+import type { Asker, Handled } from '../../src/core/dispatcher';
 import { createBridgeClient } from '../../src/launcher/bridgeClient';
 import type { BridgeClient, BridgeFailure } from '../../src/launcher/bridgeClient';
 import { BRIDGE_DROPPED_CHANGE_TEXT, BRIDGE_DROPPED_TEXT, BRIDGE_UNAVAILABLE_TEXT } from '../../src/launcher/tools';
@@ -142,8 +142,8 @@ const publish = (runtimeDir: string, key: string, token: string, overrides: Part
 const stubDispatcher = (answer: Answer) => {
   const calls: Call[] = [];
   const changed = signal();
-  const handle = (client: string, method: string, params: unknown): Promise<Handled> => {
-    const call = { client, method, params };
+  const handle = (client: Asker, method: string, params: unknown): Promise<Handled> => {
+    const call = { client: client.name, method, params };
     calls.push(call);
     changed.notify();
     return answer(call, calls.length - 1);

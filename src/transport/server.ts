@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
-import type { Dispatcher, Handled } from '../core/dispatcher';
+import type { Asker, Dispatcher, Handled } from '../core/dispatcher';
 import type { Clock } from '../core/ports';
 import { isMethod, parseHello, parseRequestFrame } from '../core/schemas';
 import { INTERNAL_MESSAGE, LIMITS, PROTOCOL_VERSION } from '../shared/protocol';
@@ -43,6 +43,7 @@ export type BridgeServerOptions = {
 export type BridgeServer = { readonly start: () => Promise<Result<true, string>>; readonly stop: () => Promise<void>; readonly clients: () => readonly string[] };
 
 const TOKEN_BYTES = 32;
+const SESSION_BYTES = 6;
 const SOCKET_MODE = 0o600;
 const HELLO = 'hello';
 const UNKNOWN_METHOD = 'unknown';
@@ -73,12 +74,15 @@ type Context = {
 
 const OVERFLOW: Incoming = { kind: 'overflow' };
 const UNREADABLE: Incoming = { kind: 'unreadable' };
+const NOBODY: Asker = { name: UNKNOWN_CLIENT, session: '' };
 
 const ignore = (): void => undefined;
 
 const digest = (text: string): Buffer => createHash('sha256').update(text, 'utf8').digest();
 
 export const newToken = (): string => randomBytes(TOKEN_BYTES).toString('hex');
+
+const newSession = (): string => randomBytes(SESSION_BYTES).toString('hex');
 
 export const tokensMatch = (given: string, expected: string): boolean => timingSafeEqual(digest(given), digest(expected));
 
@@ -168,12 +172,12 @@ const settledFrom = (client: string, request: RequestFrame, handled: Handled): S
   },
 });
 
-const settle = async (dispatcher: Pick<Dispatcher, 'handle'>, client: string, request: RequestFrame): Promise<Settled> => {
+const settle = async (dispatcher: Pick<Dispatcher, 'handle'>, asker: Asker, request: RequestFrame): Promise<Settled> => {
   try {
-    const handled = await dispatcher.handle(client, request.method, request.params);
-    return settledFrom(client, request, handled);
+    const handled = await dispatcher.handle(asker, request.method, request.params);
+    return settledFrom(asker.name, request, handled);
   } catch {
-    return { reply: failure(request.id, 'INTERNAL', INTERNAL_MESSAGE), base: { client, method: methodName(request.method) } };
+    return { reply: failure(request.id, 'INTERNAL', INTERNAL_MESSAGE), base: { client: asker.name, method: methodName(request.method) } };
   }
 };
 
@@ -201,7 +205,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
   const inbox = createFifo<Incoming>();
   const queue = createFifo<RequestFrame>();
   let phase: Phase = 'greeting';
-  let client = UNKNOWN_CLIENT;
+  let asker = NOBODY;
   let busy = false;
   let blocked = false;
   let helloTimer: ReturnType<typeof setTimeout> | undefined;
@@ -245,7 +249,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
   const welcome = (id: number, name: string): void => {
     clearHelloTimer();
     phase = 'open';
-    client = context.joined(socket, name);
+    asker = { name: context.joined(socket, name), session: newSession() };
     respond(success(id, helloResult()), null);
   };
 
@@ -271,7 +275,7 @@ const openConnection = (socket: Socket, context: Context): Connection => {
 
   const start = (request: RequestFrame): void => {
     busy = true;
-    settle(options.dispatcher, client, request)
+    settle(options.dispatcher, asker, request)
       .then(finish)
       .catch(() => socket.destroy());
   };
@@ -282,23 +286,23 @@ const openConnection = (socket: Socket, context: Context): Connection => {
     while (canStart()) {
       const request = queue.shift();
       if (request === undefined) return;
-      if (request.method === HELLO) respond(failure(request.id, 'BAD_REQUEST', HELLO_AGAIN_MESSAGE), { client, method: HELLO });
+      if (request.method === HELLO) respond(failure(request.id, 'BAD_REQUEST', HELLO_AGAIN_MESSAGE), { client: asker.name, method: HELLO });
       else start(request);
     }
   };
 
   const admit = (incoming: Incoming): void => {
     if (incoming.kind === 'overflow') {
-      closeWith(failure(null, 'BAD_REQUEST', `The request is longer than ${limits.maxFrameBytes} bytes.`), { client, method: UNKNOWN_METHOD });
+      closeWith(failure(null, 'BAD_REQUEST', `The request is longer than ${limits.maxFrameBytes} bytes.`), { client: asker.name, method: UNKNOWN_METHOD });
       return;
     }
     const request = readRequest(incoming);
     if (!request.ok) {
-      respond(failureFrom(null, request.error), { client, method: UNKNOWN_METHOD });
+      respond(failureFrom(null, request.error), { client: asker.name, method: UNKNOWN_METHOD });
       return;
     }
     const { id, method } = request.value;
-    const base = { client, method: methodName(method) };
+    const base = { client: asker.name, method: methodName(method) };
     if (!bucket.take()) respond(failure(id, 'RATE_LIMITED', RATE_MESSAGE), base);
     else if (queue.size() >= limits.maxQueuedRequests) respond(failure(id, 'RATE_LIMITED', QUEUE_MESSAGE), base);
     else {

@@ -74,8 +74,9 @@ export type DispatcherDeps = {
   readonly onEvent: (event: LiveEvent) => void;
 };
 export type Handled = { readonly outcome: Result<unknown, BridgeError>; readonly path: string | null; readonly changeId: string | null };
+export type Asker = { readonly name: string; readonly session: string };
 export type Dispatcher = {
-  readonly handle: (client: string, method: string, params: unknown) => Promise<Handled>;
+  readonly handle: (asker: Asker, method: string, params: unknown) => Promise<Handled>;
   readonly changes: (limit: number) => readonly ChangeSummary[];
   readonly undo: (id: string) => Promise<Result<UndoResult, BridgeError>>;
   readonly undoLatest: () => Promise<Result<UndoResult, BridgeError>>;
@@ -87,9 +88,9 @@ type Done<T> = { readonly outcome: Result<T, BridgeError>; readonly changeId: st
 type Work<T> = { readonly path: string | null; readonly heading: string | null; readonly run: () => Promise<Done<T>> };
 type Settled<T> = { readonly outcome: Result<T, BridgeError>; readonly path: string | null; readonly changeId: string | null };
 type Actor = { readonly origin: Origin; readonly client: string };
-type Context = { readonly deps: DispatcherDeps; readonly journal: Journal; readonly client: string; readonly level: Level };
+type Context = { readonly deps: DispatcherDeps; readonly journal: Journal; readonly asker: Asker; readonly level: Level };
 type Candidate = { readonly note: NoteStat; readonly path: string };
-type Draft = Pick<NewJournalEntry, 'id' | 'time' | 'client' | 'method' | 'path'>;
+type Draft = Pick<NewJournalEntry, 'id' | 'time' | 'client' | 'session' | 'method' | 'path'>;
 type Change = (current: string) => Result<string, BridgeError>;
 type LessonParts = Pick<LessonDraft, 'title' | 'statement' | 'evidence'>;
 type UndoPlan = { readonly kind: 'trash' } | { readonly kind: 'restore'; readonly before: string };
@@ -321,10 +322,11 @@ const openNote = async ({ deps }: Context, path: string, heading: string | undef
   return answer(ok({ path, opened: true }));
 };
 
-const draftOf = ({ deps, client }: Context, method: DispatchMethod, path: string): Draft => ({
+const draftOf = ({ deps, asker }: Context, method: DispatchMethod, path: string): Draft => ({
   id: deps.newId(),
   time: timeOf(deps.clock),
-  client,
+  client: asker.name,
+  session: asker.session,
   method,
   path,
 });
@@ -469,7 +471,7 @@ const levelAbove = async (context: Context, folder: string, sources: readonly st
 const rememberLesson = async (context: Context, folder: string, path: string, parts: LessonParts, sources: readonly string[]): Promise<Done<RememberResult>> => {
   const level = await levelAbove(context, folder, sources);
   if (!level.ok) return refusal(level.error);
-  const text = lessonText({ ...parts, sources, level: level.value, by: context.client, created: timeOf(context.deps.clock) });
+  const text = lessonText({ ...parts, sources, level: level.value, by: context.asker.name, created: timeOf(context.deps.clock) });
   return withResult(await createNote(context, 'lessons.remember', path, text), (written) => ({ ...written, level: level.value }));
 };
 
@@ -486,7 +488,7 @@ const admitRemember = (context: Context, folder: string, params: RememberParams)
 };
 
 const admitMark = (context: Context, folder: string, params: MarkParams): Result<Work<MarkResult>, BridgeError> => {
-  const { deps, client } = context;
+  const { deps, asker } = context;
   const { verdict } = params;
   const note = params.note ?? null;
   const refused = note === null ? null : noteRefusal(note);
@@ -494,7 +496,7 @@ const admitMark = (context: Context, folder: string, params: MarkParams): Result
   const path = checkPath(params.path, 'write', deps.policy(), deps.fs);
   if (!path.ok) return path;
   if (!isInScope(path.value, folder, true)) return err(NOT_IN_LESSONS);
-  const marking: Change = (current) => markLesson(current, { client, verdict, note, time: timeOf(deps.clock) });
+  const marking: Change = (current) => markLesson(current, { client: asker.name, verdict, note, time: timeOf(deps.clock) });
   return ok({ path: path.value, heading: null, run: () => changeNote(context, 'lessons.mark', path.value, marking, asMarked) });
 };
 
@@ -630,7 +632,7 @@ const admitRequest = (context: Context, request: ParsedRequest): Result<Work<unk
 const admitAgent = (
   deps: DispatcherDeps,
   journal: Journal,
-  client: string,
+  asker: Asker,
   method: DispatchMethod,
   params: unknown,
 ): Result<Work<unknown>, BridgeError> => {
@@ -638,7 +640,7 @@ const admitAgent = (
   if (!allows(level, requiredLevel(method))) return err(LEVEL_TOO_LOW);
   const parsed = parseParams(method, params);
   if (!parsed.ok) return parsed;
-  return admitRequest({ deps, journal, client, level }, parsed.value);
+  return admitRequest({ deps, journal, asker, level }, parsed.value);
 };
 
 export const createDispatcher = (deps: DispatcherDeps): Dispatcher => {
@@ -649,13 +651,13 @@ export const createDispatcher = (deps: DispatcherDeps): Dispatcher => {
   const undoAsPerson = (pick: () => Result<JournalEntry, BridgeError>): Promise<Result<UndoResult, BridgeError>> =>
     inTurn(async () => (await settle(deps, person, 'changes.undo', () => admitUndo(deps, journal, pick()))).outcome);
 
-  const handle = (client: string, method: string, params: unknown): Promise<Handled> => {
-    const agent: Actor = { origin: 'agent', client };
+  const handle = (asker: Asker, method: string, params: unknown): Promise<Handled> => {
+    const agent: Actor = { origin: 'agent', client: asker.name };
     if (!isMethod(method) || method === 'hello') {
       const refused: Settled<unknown> = { outcome: err(method === 'hello' ? HELLO_AGAIN : UNKNOWN_METHOD), path: null, changeId: null };
       return Promise.resolve(conclude(deps, agent, 'unknown', refused));
     }
-    const task = (): Promise<Handled> => settle(deps, agent, method, () => admitAgent(deps, journal, client, method, params));
+    const task = (): Promise<Handled> => settle(deps, agent, method, () => admitAgent(deps, journal, asker, method, params));
     return requiredLevel(method) === 'edit' ? inTurn(task) : task();
   };
 

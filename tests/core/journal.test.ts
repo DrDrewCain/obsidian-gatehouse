@@ -14,6 +14,7 @@ const entryOf = (count: number, changes: Partial<NewJournalEntry> = {}): NewJour
   id: idOf(count),
   time: new Date(count * 1000).toISOString(),
   client: 'agent-one',
+  session: '0123456789ab',
   method: 'notes.append',
   path: `Notes/n${count}.md`,
   created: false,

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Handled } from '../../src/core/dispatcher';
+import type { Asker, Handled } from '../../src/core/dispatcher';
 import type { Clock } from '../../src/core/ports';
 import { INTERNAL_MESSAGE, LIMITS } from '../../src/shared/protocol';
 import type { BridgeError, ErrorCode, Level } from '../../src/shared/protocol';
@@ -117,13 +117,15 @@ const manualClock = () => {
 const stubDispatcher = (answer: Answer) => {
   const calls: Call[] = [];
   const changed = signal();
-  const handle = (client: string, method: string, params: unknown): Promise<Handled> => {
-    const call = { client, method, params };
+  const sessions: string[] = [];
+  const handle = (client: Asker, method: string, params: unknown): Promise<Handled> => {
+    const call = { client: client.name, method, params };
     calls.push(call);
+    sessions.push(client.session);
     changed.notify();
     return answer(call, calls.length - 1);
   };
-  return { calls, handle, until: (count: number) => changed.until(() => calls.length >= count, `${count} dispatcher calls`) };
+  return { calls, sessions, handle, until: (count: number) => changed.until(() => calls.length >= count, `${count} dispatcher calls`) };
 };
 
 const recordingLog = (file: string) => {
@@ -793,6 +795,26 @@ describe('requests after hello', () => {
     client.send(requestFrame(42, 'notes.read', { path: 'Notes/a.md' }));
     expect(await client.next()).toEqual({ id: 42, ok: true, result: { echo: 'notes.read' } });
     expect(dispatcher.calls).toEqual([{ client: 'Claude Code', method: 'notes.read', params: { path: 'Notes/a.md' } }]);
+  });
+
+  it('carry the session of their connection: 12 hexadecimal characters, the same for each request and another for each connection', async () => {
+    const { socketPath, dispatcher, server, log, clients } = await startBridge();
+    for (const turn of [1, 2]) {
+      const client = connect(socketPath);
+      await greet(client, 'same');
+      client.send(requestFrame(2));
+      client.send(requestFrame(3));
+      expect([idOf(await client.next()), idOf(await client.next())]).toEqual([2, 3]);
+      expect(dispatcher.sessions).toHaveLength(turn * 2);
+    }
+    const [first, second, third, fourth] = dispatcher.sessions;
+    expect(first).toMatch(/^[0-9a-f]{12}$/u);
+    expect(third).toMatch(/^[0-9a-f]{12}$/u);
+    expect([second, fourth]).toEqual([first, third]);
+    expect(third).not.toBe(first);
+    for (const session of dispatcher.sessions) expect(TOKEN).not.toContain(session);
+    const shown = JSON.stringify([server.clients(), clients.calls, log.entries(), readFileSync(log.file, 'utf8')]);
+    for (const session of dispatcher.sessions) expect(shown).not.toContain(session);
   });
 
   it('write an activity entry with the path and change id from the dispatcher, and pass its error on', async () => {

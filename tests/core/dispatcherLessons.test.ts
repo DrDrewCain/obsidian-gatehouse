@@ -118,6 +118,21 @@ describe('the four lesson methods', () => {
   });
 });
 
+describe('a session', () => {
+  it('is in no live event and in no summary of a change', async () => {
+    const world = createWorld({ notes: { 'Lessons/a.md': lesson(), 'Notes/a.md': NOTE } });
+    const asker = { name: 'reader', session: '5e5510a1b2c3' };
+    const results = [
+      await world.handle('notes.append', { path: 'Notes/a.md', content: 'x' }, asker),
+      await world.handle('lessons.remember', { title: 'New', statement: 'S' }, asker),
+      await world.handle('lessons.mark', { path: 'Lessons/a.md', verdict: 'helped' }, asker),
+    ];
+    expect(results.map(codeOf)).toEqual([null, null, null]);
+    expect(world.events.map((event) => event.client)).toEqual(Array.from({ length: 6 }, () => 'reader'));
+    expect(JSON.stringify([world.events, world.dispatcher.changes(5)])).not.toContain(asker.session);
+  });
+});
+
 describe('lessons.remember', () => {
   it('writes the lesson, gives its level and keeps the change, which an undo takes away', async () => {
     const world = createWorld();

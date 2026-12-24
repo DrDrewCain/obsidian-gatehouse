@@ -1,6 +1,7 @@
 import { createDispatcher } from '../../src/core/dispatcher';
-import type { Dispatcher, DispatcherDeps, Handled } from '../../src/core/dispatcher';
+import type { Asker, Dispatcher, DispatcherDeps, Handled } from '../../src/core/dispatcher';
 import type { LiveEvent } from '../../src/core/events';
+import { sha256Hex } from '../../src/core/hash';
 import { DEFAULT_PROTECTED_NAMES } from '../../src/core/pathPolicy';
 import type { PathPolicyConfig } from '../../src/core/pathPolicy';
 import type { BridgeError, ErrorCode, Level } from '../../src/shared/protocol';
@@ -39,8 +40,12 @@ export type World = {
   readonly events: LiveEvent[];
   readonly hooks: Hooks;
   readonly dispatcher: Dispatcher;
-  readonly handle: (method: string, params: unknown, client?: string) => Promise<Handled>;
+  readonly handle: (method: string, params: unknown, client?: string | Asker) => Promise<Handled>;
 };
+
+export const sessionOf = (name: string): string => sha256Hex(name).slice(0, 12);
+
+const askerOf = (client: string | Asker): Asker => (typeof client === 'string' ? { name: client, session: sessionOf(client) } : client);
 
 export const createClock = (): ManualClock => {
   let time = START;
@@ -81,7 +86,7 @@ export const createWorld = (options: Options = {}): World => {
     },
   };
   const dispatcher = createDispatcher(options.deps === undefined ? deps : options.deps(deps));
-  return { clock, vault, state, events, hooks, dispatcher, handle: (method, params, client = CLIENT) => dispatcher.handle(client, method, params) };
+  return { clock, vault, state, events, hooks, dispatcher, handle: (method, params, client = CLIENT) => dispatcher.handle(askerOf(client), method, params) };
 };
 
 export const codeOfResult = (outcome: Result<unknown, BridgeError>): ErrorCode | null => (outcome.ok ? null : outcome.error.code);
