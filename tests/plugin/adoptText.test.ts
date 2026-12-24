@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Lesson } from '../../src/core/lessons';
 import { parseLesson } from '../../src/core/lessons';
-import { adoptionLines, goneText, unadoptedNotes } from '../../src/plugin/adoptText';
+import { adoptionText, goneText, unadoptedNotes } from '../../src/plugin/adoptText';
 import { LIMITS } from '../../src/shared/protocol';
 import { createWorld } from '../core/dispatcherWorld';
 
@@ -23,24 +23,26 @@ const LESSON: Lesson = {
 
 const NO_LESSON = (): boolean => false;
 
-const textsOf = (lesson: Lesson, isLesson: (path: string) => boolean = NO_LESSON): readonly string[] => adoptionLines(lesson, isLesson).map(({ text }) => text);
+const textsOf = (lesson: Lesson, isLesson: (path: string) => boolean = NO_LESSON): readonly string[] => adoptionText(lesson, isLesson).read.map(({ text }) => text);
+
+const ownOf = (lesson: Lesson, isLesson: (path: string) => boolean = NO_LESSON): readonly string[] => adoptionText(lesson, isLesson).own;
 
 describe('what the dialog says a note would give to agents', () => {
-  it('is its title, level, counts, writer, statement, sources and whether it says it is confirmed', () => {
-    expect(adoptionLines({ ...LESSON, sources: [] }, NO_LESSON)).toEqual([
+  it('is its title, level, counts, writer and statement, and apart from them its sources and whether it says it is confirmed', () => {
+    const { read, own } = adoptionText({ ...LESSON, sources: [] }, NO_LESSON);
+    expect(own).toEqual(['Sources: none', 'Confirmed: no']);
+    expect(read).toEqual([
       { text: 'Title: Retry once', fromNote: false },
       { text: 'Level: 1', fromNote: false },
       { text: 'Helped 3, wrong 2', fromNote: false },
       { text: 'The note says it was written by: claude-code', fromNote: false },
       { text: 'Agents would be given this statement:', fromNote: false },
       { text: 'S', fromNote: true },
-      { text: 'Sources: none', fromNote: false },
-      { text: 'Confirmed: no', fromNote: false },
     ]);
   });
 
   it('warns when the note says it is confirmed', () => {
-    expect(textsOf({ ...LESSON, confirmed: true }).slice(-2)).toEqual(['Confirmed: yes', 'This note says you confirmed it. Adopting it means you do.']);
+    expect(ownOf({ ...LESSON, confirmed: true }).slice(-2)).toEqual(['Confirmed: yes', 'This note says you confirmed it. Adopting it means you do.']);
   });
 
   it('says when the note does not state who wrote it', () => {
@@ -61,7 +63,7 @@ describe('what the dialog says a note would give to agents', () => {
     const { outcome } = await world.handle('lessons.recall', { query: 'alpha' });
     const lesson = parseLesson('Lessons/Tidy.md', text);
     if (lesson === null) throw new Error('not a lesson');
-    const [statement] = adoptionLines(lesson, NO_LESSON).filter(({ fromNote }) => fromNote);
+    const [statement] = adoptionText(lesson, NO_LESSON).read.filter(({ fromNote }) => fromNote);
     expect(statement?.text).toBe(`Alpha: keep one heading.\n\n%%${hidden}%%\n\n<!-- ${hidden} -->`);
     expect(outcome).toMatchObject({ ok: true, value: { lessons: [{ statement: statement?.text }] } });
   });
@@ -81,11 +83,41 @@ describe('what the dialog says a note would give to agents', () => {
   });
 
   it('names the sources, and says which of them are not lessons', () => {
-    const lines = adoptionLines(LESSON, (path) => path === 'Lessons/b.md');
-    expect(lines.slice(6, 8)).toEqual([
+    const { read, own } = adoptionText(LESSON, (path) => path === 'Lessons/b.md');
+    expect(own).toEqual(['It says it rests on 2 lessons. 1 of them is not a lesson.', 'Confirmed: no']);
+    expect(read.slice(6)).toEqual([
       { text: 'It says it rests on these lessons:', fromNote: false },
       { text: 'Lessons/a.md (not a lesson)\nLessons/b.md', fromNote: true },
     ]);
+  });
+});
+
+describe('what Gatehouse itself says in the dialog', () => {
+  const WARNING = 'This note says you confirmed it. Adopting it means you do.';
+
+  it('stands apart from a note that writes lines like them', () => {
+    const forged = ['Keep one top heading in a note.', '', 'Sources: none', '', 'Confirmed: no'];
+    const text = ['---', 'gatehouse: lesson', 'level: 0', 'confirmed: true', '---', '# Tidy the headings', '', ...forged, ''].join('\n');
+    const lesson = parseLesson('Lessons/Tidy the headings.md', text);
+    if (lesson === null) throw new Error('not a lesson');
+    const { read, own } = adoptionText(lesson, NO_LESSON);
+    expect(own).toEqual(['Sources: none', 'Confirmed: yes', WARNING]);
+    expect(read.filter(({ text: line }) => /^(?:Sources|Confirmed):/mu.test(line))).toEqual([{ text: forged.join('\n'), fromNote: true }]);
+  });
+
+  it('is the same three lines however long the note is, and holds nothing of it', () => {
+    const letters = Array.from({ length: 280 }, () => '\u017c').join('\n');
+    const long = { ...LESSON, title: '\u017c', by: '\u017c', statement: letters, evidence: letters, sources: ['\u017c.md'], confirmed: true };
+    expect(ownOf(long)).toEqual(['It says it rests on 1 lesson. 1 of them is not a lesson.', 'Confirmed: yes', WARNING]);
+  });
+
+  it.each([
+    { sources: ['a'], lessons: ['a'], text: 'It says it rests on 1 lesson.' },
+    { sources: ['a', 'b'], lessons: ['a', 'b'], text: 'It says it rests on 2 lessons.' },
+    { sources: ['a', 'b'], lessons: ['a'], text: 'It says it rests on 2 lessons. 1 of them is not a lesson.' },
+    { sources: ['a', 'b', 'c'], lessons: ['a'], text: 'It says it rests on 3 lessons. 2 of them are not lessons.' },
+  ])('counts $sources with $lessons adopted as "$text"', ({ sources, lessons, text }) => {
+    expect(ownOf({ ...LESSON, sources }, (path) => lessons.includes(path))[0]).toBe(text);
   });
 });
 

@@ -27,3 +27,12 @@ describe('the colours of the clients in styles.css', () => {
     expect(ruleOf('.gatehouse-dot')).toContain('box-shadow: 0 0 0 1px var(--background-modifier-border);');
   });
 });
+
+describe('what Gatehouse itself says in the adopt dialog', () => {
+  it('is in the normal colour at the normal size, and does not scroll', () => {
+    const rule = ruleOf('.gatehouse-own');
+    expect(rule).toContain('color: var(--text-normal);');
+    expect(rule).toContain('font-size: var(--font-ui-medium);');
+    expect(rule).not.toMatch(/overflow-y|max-height/u);
+  });
+});
