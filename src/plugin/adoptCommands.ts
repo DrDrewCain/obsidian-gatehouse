@@ -31,7 +31,10 @@ const DROPPED = 'Gatehouse: Agents are no longer given this lesson.';
 const anyNote = (): boolean => true;
 
 export const createAdoptCommands = ({ app, adopted, lessonsFolder, isOver, notify }: AdoptDeps): AdoptCommands => {
-  const isLesson = (path: string): boolean => liesIn(path, lessonsFolder()) && adopted.has(path);
+  const lessonTest = (): ((path: string) => boolean) => {
+    const folder = lessonsFolder();
+    return (path) => liesIn(path, folder) && adopted.has(path);
+  };
 
   const candidateAt = async (file: TFile): Promise<Result<Candidate, string>> => {
     const { path } = file;
@@ -65,7 +68,7 @@ export const createAdoptCommands = ({ app, adopted, lessonsFolder, isOver, notif
       const candidate = file === null ? err(NO_NOTE) : await candidateAt(file);
       if (isOver()) return;
       if (!candidate.ok) notify(candidate.error);
-      else if (file !== null) new AdoptDialog(app, adoptionLines(candidate.value.lesson, isLesson), () => void confirm(file, candidate.value)).open();
+      else if (file !== null) new AdoptDialog(app, adoptionLines(candidate.value.lesson, lessonTest()), () => void confirm(file, candidate.value)).open();
     },
     drop: async () => {
       const path = app.workspace.getActiveFile()?.path;
