@@ -162,6 +162,13 @@ describe('visible', () => {
     [0x2003, '<U+2003>'],
     [0x202f, '<U+202F>'],
     [0x3000, '<U+3000>'],
+    [0x34f, '<U+034F>'],
+    [0x17b4, '<U+17B4>'],
+    [0x17b5, '<U+17B5>'],
+    [0x180b, '<U+180B>'],
+    [0xfe00, '<U+FE00>'],
+    [0xfe0f, '<U+FE0F>'],
+    [0xe0100, '<U+E0100>'],
     [0x115f, '<U+115F>'],
     [0x1160, '<U+1160>'],
     [0x3164, '<U+3164>'],
@@ -169,6 +176,11 @@ describe('visible', () => {
     [0x2800, '<U+2800>'],
   ])('writes the character %i as %s', (code, shown) => {
     expect(visible(`a${String.fromCodePoint(code)}b`)).toBe(`a${shown}b`);
+  });
+
+  it('writes a variation selector as a code after an emoji that has one', () => {
+    const gear = String.fromCodePoint(0x2699, 0xfe0f);
+    expect(visible(`${gear}${String.fromCodePoint(0xfe0f, 0xfe0e)}`)).toBe(`${gear}<U+FE0F><U+FE0E>`);
   });
 
   it.each([
@@ -208,9 +220,12 @@ describe('visible', () => {
     ['at the end, after an emoji', [String.fromCodePoint(0x1f467), '']],
     ['between an emoji and a letter', [String.fromCodePoint(0x1f467), 'a']],
     ['between a letter and an emoji', ['a', String.fromCodePoint(0x1f467)]],
-    ['between a letter with a variation selector and an emoji', [`a${String.fromCodePoint(0xfe0f)}`, String.fromCodePoint(0x1f467)]],
   ])('writes a joiner %s as a code', (_name, around) => {
     expect(visible(around.join(String.fromCodePoint(0x200d)))).toBe(around.join('<U+200D>'));
+  });
+
+  it('writes a variation selector and a joiner between a letter and an emoji as codes', () => {
+    expect(visible(`a${String.fromCodePoint(0xfe0f, 0x200d, 0x1f467)}`)).toBe(`a<U+FE0F><U+200D>${String.fromCodePoint(0x1f467)}`);
   });
 
   it('writes each of two joiners in a row between emoji as a code', () => {

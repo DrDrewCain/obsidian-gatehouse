@@ -3,7 +3,7 @@ import { cutText } from '../core/search';
 import type { ErrorCode } from '../shared/protocol';
 
 const HIDDEN_CHARACTERS =
-  /(?![ \u200d])[\p{Cc}\p{Cf}\p{Z}\u115f\u1160\u3164\uffa0\u2800]|^ | $|(?<= ) |(?<!\p{Extended_Pictographic}(?:\ufe0f|\p{Emoji_Modifier})?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
+  /(?! |\u200d|\ufe0f)[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]|(?<!\p{Extended_Pictographic})\ufe0f|^ | $|(?<= ) |(?<!\p{Extended_Pictographic}(?:\ufe0f|\p{Emoji_Modifier})?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
 const PATH_SHOWN = 200;
 const CODE_DIGITS = 4;
 const NO_PATH = 'a note';
