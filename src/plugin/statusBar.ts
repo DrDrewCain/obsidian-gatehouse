@@ -7,10 +7,12 @@ export const LEVEL_WORDS: Readonly<Record<Level, string>> = { off: 'Off', read: 
 
 const PROBLEM_WORD = 'problem';
 
+const quoted = (name: string): string => `“${name}”`;
+
 export const statusText = (level: Level, state: BridgeState): string => {
   const hasProblem = state.problem !== null;
   if (hasProblem && !state.running) return `Gatehouse: ${PROBLEM_WORD}`;
-  const clients = state.clients.length === 0 ? [] : [state.clients.join(', ')];
+  const clients = state.clients.length === 0 ? [] : [state.clients.map(quoted).join(', ')];
   const problem = hasProblem ? [PROBLEM_WORD] : [];
   return `Gatehouse: ${[LEVEL_WORDS[level], ...clients, ...problem].join(' · ')}`;
 };
@@ -18,7 +20,7 @@ export const statusText = (level: Level, state: BridgeState): string => {
 export const noticesFor = (level: Level, before: BridgeState, after: BridgeState): readonly string[] => {
   const problem = after.problem === null || after.problem === before.problem ? [] : [`Gatehouse: ${after.problem}`];
   const joined = after.clients.filter((name) => !before.clients.includes(name));
-  return [...problem, ...joined.map((name) => `Gatehouse: ${name} connected (${LEVEL_WORDS[level]})`)];
+  return [...problem, ...joined.map((name) => `Gatehouse: ${quoted(name)} connected (${LEVEL_WORDS[level]})`)];
 };
 
 export const undoNotice = (result: Result<UndoResult, BridgeError>): string =>

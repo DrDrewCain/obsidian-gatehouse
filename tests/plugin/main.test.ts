@@ -133,8 +133,8 @@ describe('the plugin as it loads', () => {
     const client = clientOf(world);
     expect(await client.call('vault.info', {})).toMatchObject({ ok: true, value: { vaultName: 'Stand-in vault', level: 'read', pluginVersion: '0.0.0', noteCount: 1 } });
     expect(await client.call('notes.read', { path: '.obsidian/app.json' })).toMatchObject({ ok: false, error: { error: { code: 'FORBIDDEN_PATH' } } });
-    expect(shownText(world)).toBe('Gatehouse: Read · probe');
-    expect(takeNotices()).toEqual(['Gatehouse: probe connected (Read)']);
+    expect(shownText(world)).toBe('Gatehouse: Read · “probe”');
+    expect(takeNotices()).toEqual(['Gatehouse: “probe” connected (Read)']);
   });
 });
 
