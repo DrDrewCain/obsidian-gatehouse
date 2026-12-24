@@ -23,7 +23,7 @@ export const DEFAULT_SETTINGS: GatehouseSettings = {
 };
 
 const NO_BREAK_SPACES = /[\u00a0\u202f]/gu;
-const SPACES_AND_SLASHES_AT_END = /[\s/]+$/u;
+const SPACES_AND_SLASHES_AT_ENDS = /^[\s/]+|[\s/]+$/gu;
 const PROBE_ROOT = '/vault';
 const PROBE_FILE_NAME = 'x.md';
 const PROBE_FOLDER = 'x';
@@ -39,7 +39,7 @@ const trimmedEntries = (entries: readonly string[]): readonly string[] => entrie
 
 const listOr = (value: unknown, fallback: readonly string[]): readonly string[] => (isStringList(value) ? trimmedEntries(value) : fallback);
 
-export const parseFolder = (text: string): string => text.replace(SPACES_AND_SLASHES_AT_END, '').trimStart();
+export const parseFolder = (text: string): string => text.replace(SPACES_AND_SLASHES_AT_ENDS, '');
 
 export const parseSettings = (stored: unknown): GatehouseSettings => {
   if (!isRecord(stored)) return DEFAULT_SETTINGS;

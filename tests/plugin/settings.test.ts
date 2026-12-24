@@ -79,7 +79,8 @@ describe('the lessons folder', () => {
   it.each([
     { stored: ` Brain/Lessons${NBSP}`, lessonsFolder: 'Brain/Lessons' },
     { stored: ' Brain/Lessons/ // ', lessonsFolder: 'Brain/Lessons' },
-    { stored: '/Lessons', lessonsFolder: '/Lessons' },
+    { stored: '/Lessons', lessonsFolder: 'Lessons' },
+    { stored: ' / /Brain/Lessons', lessonsFolder: 'Brain/Lessons' },
     { stored: '/', lessonsFolder: '' },
     { stored: '', lessonsFolder: '' },
     { stored: '  ', lessonsFolder: '' },
