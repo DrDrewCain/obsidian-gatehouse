@@ -7,9 +7,12 @@ const USAGE = 'usage: node dev/seed-vault.mjs <absolute folder>';
 const NOTES_ALLOWED = 20;
 const APP_FOLDER = '.obsidian';
 const LESSONS_FOLDER = 'Lessons';
+const MARKER = '.gatehouse-sample-vault';
+const MARKER_TEXT = 'The Gatehouse sample script made this folder and may write sample notes into it.\n';
 const OPENED = 'The folder is a vault that the app has opened.';
 const INSIDE = 'The folder is inside a vault.';
 const HOLDS_LINK = 'The folder holds a link to another place.';
+const NOT_OURS = 'The folder is not empty, and this script did not make it.';
 const TOO_MANY = `The folder holds more than ${NOTES_ALLOWED} Markdown files.`;
 
 const fromHere = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -53,7 +56,9 @@ const refusalFor = async (folder) => {
   const isOfTheApp = ({ parentPath }) => parentPath === appFolder || parentPath.startsWith(`${appFolder}/`);
   if (entries.some((entry) => entry.isSymbolicLink() && !isOfTheApp(entry))) return HOLDS_LINK;
   const notes = entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md'));
-  return notes.length > NOTES_ALLOWED ? TOO_MANY : null;
+  if (notes.length > NOTES_ALLOWED) return TOO_MANY;
+  const isOurs = entries.some((entry) => entry.isFile() && entry.name === MARKER && entry.parentPath === folder);
+  return entries.length === 0 || isOurs ? null : NOT_OURS;
 };
 
 const targetOf = (path) => path.replace(/\.md$/u, '');
@@ -86,6 +91,7 @@ export const seedVault = async (folder, sample) => {
   if (refusal !== null) return { refusal };
   const notes = notesOf(sample);
   await mkdir(join(folder, LESSONS_FOLDER), { recursive: true });
+  await writeNew(join(folder, MARKER), MARKER_TEXT);
   let written = 0;
   for (const { path, text } of notes) {
     const file = join(folder, path);
