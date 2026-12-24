@@ -1,8 +1,10 @@
 import type { RequestEvent, ResultEvent } from '../core/events';
+import { cutText } from '../core/search';
 import type { ErrorCode } from '../shared/protocol';
 
 const HIDDEN_CHARACTERS =
-  /[\p{Bidi_Control}\p{Cc}\p{Zl}\p{Zp}\u00ad\u180e\u200b\u200c\u2060\ufeff]|(?<!\p{Extended_Pictographic}(?:\ufe0f|\p{Emoji_Modifier})?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
+  /(?![ \u200d])[\p{Cc}\p{Cf}\p{Z}\u115f\u1160\u3164\uffa0\u2800]|^ | $|(?<= ) |(?<!\p{Extended_Pictographic}(?:\ufe0f|\p{Emoji_Modifier})?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
+const PATH_SHOWN = 200;
 const CODE_DIGITS = 4;
 const NO_PATH = 'a note';
 
@@ -86,12 +88,17 @@ const codeOf = (character: string): string => `<U+${(character.codePointAt(0) ??
 
 export const visible = (text: string): string => text.replace(HIDDEN_CHARACTERS, codeOf);
 
-const shownPath = (path: string | null): string => (path === null ? NO_PATH : visible(path));
+export const shownPath = (path: string): string => {
+  const part = cutText(path, PATH_SHOWN);
+  return part.length === path.length ? visible(path) : `${visible(part)}\u2026 and ${path.length - part.length} more`;
+};
+
+const placeName = (path: string | null): string => (path === null ? NO_PATH : shownPath(path));
 
 export const describeRequest = (event: RequestEvent): string =>
-  REQUEST_WORDS[event.method](shownPath(event.path), event.heading === null ? null : visible(event.heading));
+  REQUEST_WORDS[event.method](placeName(event.path), event.heading === null ? null : visible(event.heading));
 
 const describeRefusal = ({ method, code }: ResultEvent): string =>
   method === 'unknown' ? UNKNOWN_ATTEMPT : `tried to ${ATTEMPT_WORDS[method]}: refused, ${REASON_WORDS[code ?? 'INTERNAL'](method)}`;
 
-export const describeResult = (event: ResultEvent): string => (event.ok ? RESULT_WORDS[event.method](shownPath(event.path)) : describeRefusal(event));
+export const describeResult = (event: ResultEvent): string => (event.ok ? RESULT_WORDS[event.method](placeName(event.path)) : describeRefusal(event));

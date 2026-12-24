@@ -119,6 +119,22 @@ describe('a path with a character of no width', () => {
   });
 });
 
+describe('a long path', () => {
+  it('is shown to its 200th character, with how many more there are', () => {
+    const path = `${'a'.repeat(200)}bcd.md`;
+    expect(describeResult(resultEvent({ path }))).toBe(`read ${'a'.repeat(200)}\u2026 and 6 more`);
+    expect(describeRequest(requestEvent({ path }))).toBe(`reading ${'a'.repeat(200)}\u2026 and 6 more`);
+    expect(describeResult(resultEvent({ path: path.slice(0, 200) }))).toBe(`read ${'a'.repeat(200)}`);
+  });
+
+  it('is counted before its hidden characters are written as codes, and not cut inside a character', () => {
+    const hidden = String.fromCodePoint(0x200b).repeat(201);
+    expect(describeResult(resultEvent({ path: hidden }))).toBe(`read ${'<U+200B>'.repeat(200)}\u2026 and 1 more`);
+    const child = String.fromCodePoint(0x1f467);
+    expect(describeResult(resultEvent({ path: `${'a'.repeat(199)}${child}` }))).toBe(`read ${'a'.repeat(199)}\u2026 and 2 more`);
+  });
+});
+
 describe('visible', () => {
   it.each([
     [0x202e, '<U+202E>'],
@@ -133,8 +149,37 @@ describe('visible', () => {
     [0xad, '<U+00AD>'],
     [0xfeff, '<U+FEFF>'],
     [0x180e, '<U+180E>'],
+    [0x00, '<U+0000>'],
+    [0x85, '<U+0085>'],
+    [0x2029, '<U+2029>'],
+    [0x2061, '<U+2061>'],
+    [0x2064, '<U+2064>'],
+    [0xfff9, '<U+FFF9>'],
+    [0x1d173, '<U+1D173>'],
+    [0xe0061, '<U+E0061>'],
+    [0xa0, '<U+00A0>'],
+    [0x1680, '<U+1680>'],
+    [0x2003, '<U+2003>'],
+    [0x202f, '<U+202F>'],
+    [0x3000, '<U+3000>'],
+    [0x115f, '<U+115F>'],
+    [0x1160, '<U+1160>'],
+    [0x3164, '<U+3164>'],
+    [0xffa0, '<U+FFA0>'],
+    [0x2800, '<U+2800>'],
   ])('writes the character %i as %s', (code, shown) => {
     expect(visible(`a${String.fromCodePoint(code)}b`)).toBe(`a${shown}b`);
+  });
+
+  it.each([
+    { text: ' a', shown: '<U+0020>a' },
+    { text: 'a ', shown: 'a<U+0020>' },
+    { text: 'a   b', shown: 'a <U+0020><U+0020>b' },
+    { text: ' ', shown: '<U+0020>' },
+    { text: '  ', shown: '<U+0020><U+0020>' },
+    { text: 'a b c.md', shown: 'a b c.md' },
+  ])('writes a plain space of "$text" as a code where it would not be seen', ({ text, shown }) => {
+    expect(visible(text)).toBe(shown);
   });
 
   it('leaves a gear with its variation selector as it is', () => {

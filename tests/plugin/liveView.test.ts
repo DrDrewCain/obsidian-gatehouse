@@ -179,6 +179,20 @@ describe('the live view', () => {
     expect(world.opened).toEqual([path]);
   });
 
+  it.each([
+    { name: 'a line', refusal: {} },
+    { name: 'a refused line', refusal: { ok: false, code: 'NOT_FOUND' } },
+  ] as const)('shows 200 characters of a long path in $name, and its link holds the whole path', async ({ refusal }) => {
+    const world = await openView();
+    const path = `${'a'.repeat(300)}.md`;
+    world.store.push(resultEvent({ path, ...refusal }));
+    world.win.runFrames();
+    const link = only(world, 'gatehouse-path');
+    expect(link.textContent).toBe(`${'a'.repeat(200)}\u2026 and 103 more`);
+    link.click();
+    expect(world.opened).toEqual([path]);
+  });
+
   it('has nothing to open on a line that names no note', async () => {
     const world = await openView();
     world.store.push(resultEvent({ method: 'notes.list', path: 'notes' }));

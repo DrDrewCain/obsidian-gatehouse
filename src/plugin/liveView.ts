@@ -1,7 +1,7 @@
 import { ItemView } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import { READ_EXTENSIONS } from '../core/pathPolicy';
-import { visible } from './describe';
+import { shownPath } from './describe';
 import { whoIsHere } from './liveStore';
 import type { FeedLine, LiveClient, LiveSnapshot, LiveStore, Presence } from './liveStore';
 
@@ -60,7 +60,7 @@ const goneItem = (doc: Document, { name, colour, text }: Presence['left'][number
 const isNotePath = (path: string): boolean => READ_EXTENSIONS.some((extension) => path.toLowerCase().endsWith(`.${extension}`));
 
 const placeOf = (doc: Document, path: string, open: (path: string) => void): HTMLElement => {
-  const shown = visible(path);
+  const shown = shownPath(path);
   if (!isNotePath(path)) return element(doc, 'span', 'gatehouse-place', shown);
   const place = element(doc, 'span', 'gatehouse-place');
   place.append(button(doc, 'gatehouse-path', shown, () => open(path)));
@@ -77,8 +77,9 @@ const refusedText = (doc: Document, { path, text }: FeedLine, open: (path: strin
 const lineText = (doc: Document, line: FeedLine, open: (path: string) => void): HTMLElement => {
   if (!line.ok) return refusedText(doc, line, open);
   const { path, text } = line;
-  if (path === null || !isNotePath(path) || !text.endsWith(visible(path))) return element(doc, 'span', 'gatehouse-text', text);
-  const shown = visible(path);
+  if (path === null || !isNotePath(path)) return element(doc, 'span', 'gatehouse-text', text);
+  const shown = shownPath(path);
+  if (!text.endsWith(shown)) return element(doc, 'span', 'gatehouse-text', text);
   const whole = element(doc, 'span', 'gatehouse-text');
   whole.append(
     element(doc, 'span', 'gatehouse-words', text.slice(0, -shown.length)),
