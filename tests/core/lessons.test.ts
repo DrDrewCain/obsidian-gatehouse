@@ -12,6 +12,7 @@ import {
   noteRefusal,
   parseLesson,
   tidyText,
+  trackRecordOf,
   wordsOf,
 } from '../../src/core/lessons';
 import type { Lesson, LessonDraft, LessonMark, ReviewCandidate, ScoredLesson } from '../../src/core/lessons';
@@ -336,6 +337,18 @@ describe('noteRefusal', () => {
 
   it('lets a plain sentence through', () => {
     expect(noteRefusal('issue #4 is fixed')).toBeNull();
+  });
+});
+
+describe('trackRecordOf', () => {
+  it.each([
+    { helped: 0, wrong: 0, confirmed: true, record: 0.5 },
+    { helped: 0, wrong: 0, confirmed: false, record: 0.25 },
+    { helped: 2, wrong: 0, confirmed: true, record: 0.75 },
+    { helped: 2, wrong: 0, confirmed: false, record: 0.375 },
+    { helped: 0, wrong: 2, confirmed: true, record: 0.25 },
+  ])('is $record for $helped helped, $wrong wrong and confirmed $confirmed', ({ record, ...lesson }) => {
+    expect(trackRecordOf(lesson)).toBe(record);
   });
 });
 

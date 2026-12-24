@@ -327,12 +327,14 @@ const matchShare = ({ title, statement, evidence }: Lesson, terms: readonly stri
   return terms.filter((term) => searched.includes(term)).length / terms.length;
 };
 
+export const trackRecordOf = ({ helped, wrong, confirmed }: Pick<Lesson, 'helped' | 'wrong' | 'confirmed'>): number =>
+  ((helped + 1) / (helped + wrong + 2)) * (confirmed ? 1 : UNCONFIRMED_SHARE);
+
 const scoreOf = ({ lesson, mtime }: LessonNote, match: number, now: number): number => {
-  const record = (lesson.helped + 1) / (lesson.helped + lesson.wrong + 2);
   const latest = Math.max(lesson.created ?? mtime, lesson.helpedAt ?? Number.NEGATIVE_INFINITY);
   const days = Math.max(0, now - latest) / DAY_MS;
   const freshness = 0.5 ** (days / LIMITS.lessonHalfLifeDays);
-  const score = match * record * freshness * (lesson.confirmed ? 1 : UNCONFIRMED_SHARE);
+  const score = match * trackRecordOf(lesson) * freshness;
   return Math.round(score * SCORE_STEPS) / SCORE_STEPS;
 };
 
