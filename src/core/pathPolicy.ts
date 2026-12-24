@@ -81,6 +81,8 @@ const endsWithSegments = (path: Segments, entry: Segments): boolean =>
 
 const equalsSegments = (path: Segments, entry: Segments): boolean => entry.length === path.length && startsWithSegments(path, entry);
 
+export const isSamePath = (left: string, right: string): boolean => equalsSegments(judgedEntrySegments(left), judgedEntrySegments(right));
+
 const beginsWithFileScheme = (segment: string | undefined): boolean => segment !== undefined && judged(segment).startsWith(FILE_SCHEME);
 
 const formRefusal = (path: string): BridgeError | undefined => {

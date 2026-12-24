@@ -362,6 +362,23 @@ describe('the settings tab', () => {
     ]);
   });
 
+  it('says under the lessons folder, as it is typed, that it is not accepted or spelled otherwise in the vault', async () => {
+    const world = await loadAndReady('off');
+    const tab = openTab(world);
+    const notes = (): readonly string[] => tab.all('gatehouse-lessons-notes').flatMap((region) => region.all('gatehouse-note').map((note) => note.textContent));
+    expect(notes()).toEqual([]);
+    await enter(tab, 'Lessons folder', '../up');
+    expect(notes()).toEqual(['This is not a folder Gatehouse accepts, so lessons are off.']);
+    await enter(tab, 'Lessons folder', 'notes/');
+    expect(notes()).toEqual(['The vault has a folder spelled Notes. Type it exactly so, or the lessons kept there will not be found.']);
+    leave(tab, 'Lessons folder');
+    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...DEFAULT_SETTINGS, lessonsFolder: 'notes' }]));
+    const [shown] = openTab(world).all('gatehouse-lessons-notes');
+    expect(shown?.textContent).toContain('spelled Notes.');
+    await enter(tab, 'Lessons folder', 'Notes');
+    expect(notes()).toEqual([]);
+  });
+
   it('guards the lessons folder, and another one once the person leaves the field', async () => {
     const world = await loadAndReady('edit');
     await running(world);

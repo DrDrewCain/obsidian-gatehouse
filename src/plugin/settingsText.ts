@@ -1,5 +1,6 @@
 import type { Level } from '../shared/protocol';
-import { entriesThatCannotMatch, unmatchedLinkedFolders } from './settings';
+import { visible } from './describe';
+import { entriesThatCannotMatch, nearTwinOf, parseFolder, unmatchedFolders } from './settings';
 import type { SettingsList } from './settings';
 
 export type ListNote = { readonly text: string; readonly entries: readonly string[] };
@@ -20,6 +21,13 @@ const LINKS_PROTECT: ListNote = {
   entries: [],
 };
 
+const NOT_ACCEPTED: ListNote = { text: 'This is not a folder Gatehouse accepts, so lessons are off.', entries: [] };
+
+const twinNote = (folder: string): ListNote => ({
+  text: `The vault has a folder spelled ${visible(folder)}. Type it exactly so, or the lessons kept there will not be found.`,
+  entries: [],
+});
+
 const noteFor = (text: string, entries: readonly string[]): readonly ListNote[] => (entries.length === 0 ? [] : [{ text, entries }]);
 
 const NOTES: Readonly<Record<SettingsList, (cannotMatch: readonly string[], unmatched: readonly string[]) => readonly ListNote[]>> = {
@@ -29,7 +37,14 @@ const NOTES: Readonly<Record<SettingsList, (cannotMatch: readonly string[], unma
 };
 
 export const notesUnder = (list: SettingsList, entries: readonly string[], { configDir, folderPaths }: ListContext): readonly ListNote[] =>
-  NOTES[list](entriesThatCannotMatch(entries, list, configDir), unmatchedLinkedFolders(entries, folderPaths));
+  NOTES[list](entriesThatCannotMatch(entries, list, configDir), unmatchedFolders(entries, folderPaths));
+
+export const notesUnderLessonsFolder = (text: string, isAccepted: boolean, folderPaths: readonly string[]): readonly ListNote[] => {
+  if (text.trim() === '') return [];
+  if (!isAccepted) return [NOT_ACCEPTED];
+  const twin = nearTwinOf(parseFolder(text), folderPaths);
+  return twin === null ? [] : [twinNote(twin)];
+};
 
 export const clientConfig = (launcherPath: string, vaultPath: string): string =>
   JSON.stringify({ mcpServers: { gatehouse: { command: 'node', args: [launcherPath, '--vault', vaultPath] } } }, null, JSON_INDENT);

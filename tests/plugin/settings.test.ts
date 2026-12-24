@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PROTECTED_NAMES } from '../../src/core/pathPolicy';
 import type { PathPolicyConfig } from '../../src/core/pathPolicy';
-import { DEFAULT_SETTINGS, acceptedLessonsFolder, entriesThatCannotMatch, parseList, parseSettings, unmatchedLinkedFolders } from '../../src/plugin/settings';
+import { DEFAULT_SETTINGS, acceptedLessonsFolder, entriesThatCannotMatch, parseList, parseSettings, unmatchedFolders } from '../../src/plugin/settings';
 import type { GatehouseSettings } from '../../src/plugin/settings';
 import { createFakeRealPath } from '../core/fakeRealPath';
 
@@ -78,6 +78,9 @@ describe('parseSettings', () => {
 describe('the lessons folder', () => {
   it.each([
     { stored: ` Brain/Lessons${NBSP}`, lessonsFolder: 'Brain/Lessons' },
+    { stored: ' Brain/Lessons/ // ', lessonsFolder: 'Brain/Lessons' },
+    { stored: '/Lessons', lessonsFolder: '/Lessons' },
+    { stored: '/', lessonsFolder: '' },
     { stored: '', lessonsFolder: '' },
     { stored: '  ', lessonsFolder: '' },
     { stored: 7, lessonsFolder: 'Lessons' },
@@ -166,9 +169,9 @@ describe('entriesThatCannotMatch', () => {
   });
 });
 
-describe('unmatchedLinkedFolders', () => {
+describe('unmatchedFolders', () => {
   it('names the entries with no folder of the same segments, comparing in NFC with case kept', () => {
     const entries = ['Linked', 'Linked/', 'linked', 'Missing', `Caf${E_ACUTE}`];
-    expect(unmatchedLinkedFolders(entries, ['Linked', `Cafe${COMBINING_ACUTE}`, 'Notes'])).toStrictEqual(['linked', 'Missing']);
+    expect(unmatchedFolders(entries, ['Linked', `Cafe${COMBINING_ACUTE}`, 'Notes'])).toStrictEqual(['linked', 'Missing']);
   });
 });

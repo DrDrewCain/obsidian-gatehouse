@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingsList } from '../../src/plugin/settings';
-import { LEVEL_SENTENCES, clientConfig, notesUnder } from '../../src/plugin/settingsText';
+import { LEVEL_SENTENCES, clientConfig, notesUnder, notesUnderLessonsFolder } from '../../src/plugin/settingsText';
 import type { ListNote } from '../../src/plugin/settingsText';
 
 const CONTEXT = { configDir: '.obsidian', folderPaths: ['Shared', 'Shared/Team'] };
@@ -42,6 +42,32 @@ const ROWS: readonly Row[] = [
 describe('the notes under a list', () => {
   it.each(ROWS)('are right for $name', ({ list, entries, notes }) => {
     expect(notesUnder(list, entries, CONTEXT)).toEqual(notes);
+  });
+});
+
+describe('the notes under the lessons folder', () => {
+  const NOT_ACCEPTED = 'This is not a folder Gatehouse accepts, so lessons are off.';
+  const twin = (folder: string): string => `The vault has a folder spelled ${folder}. Type it exactly so, or the lessons kept there will not be found.`;
+  const FOLDERS = ['Lessons', 'Brain', 'Brain/Lessons', 'Caf\u00e9', 'Two', 'two', `Odd${String.fromCodePoint(0x202e)}`];
+
+  it.each([
+    { name: 'nothing', text: '', accepted: false, notes: [] },
+    { name: 'blanks', text: '  ', accepted: false, notes: [] },
+    { name: 'a folder that is there', text: 'Lessons', accepted: true, notes: [] },
+    { name: 'a folder that is there, with a slash and a space at its end', text: ' Brain/Lessons/ ', accepted: true, notes: [] },
+    { name: 'a folder that is there, in another Unicode form', text: 'Cafe\u0301', accepted: true, notes: [] },
+    { name: 'a folder that is there and has a near twin', text: 'two', accepted: true, notes: [] },
+    { name: 'a folder that does not exist yet', text: 'Learned', accepted: true, notes: [] },
+    { name: 'a folder whose name only begins the same', text: 'lesson', accepted: true, notes: [] },
+    { name: 'a folder that is not accepted', text: '../up', accepted: false, notes: [NOT_ACCEPTED] },
+    { name: 'a slash alone', text: '/', accepted: false, notes: [NOT_ACCEPTED] },
+    { name: 'one that is not accepted and has a near twin', text: 'lessons', accepted: false, notes: [NOT_ACCEPTED] },
+    { name: 'another case', text: 'lessons', accepted: true, notes: [twin('Lessons')] },
+    { name: 'another case in a folder above', text: 'brain/Lessons/', accepted: true, notes: [twin('Brain/Lessons')] },
+    { name: 'an invisible character', text: 'Les\u200bsons', accepted: true, notes: [twin('Lessons')] },
+    { name: 'a twin that holds a hidden character', text: 'odd', accepted: true, notes: [twin('Odd<U+202E>')] },
+  ])('are right for $name', ({ text, accepted, notes }) => {
+    expect(notesUnderLessonsFolder(text, accepted, FOLDERS)).toEqual(notes.map((note) => ({ text: note, entries: [] })));
   });
 });
 

@@ -5,7 +5,7 @@ import type { Level } from '../shared/protocol';
 import { visible } from './describe';
 import { parseFolder, parseList } from './settings';
 import type { GatehouseSettings, SettingsList } from './settings';
-import { LEVEL_SENTENCES, notesUnder } from './settingsText';
+import { LEVEL_SENTENCES, notesUnder, notesUnderLessonsFolder } from './settingsText';
 import type { ListContext, ListNote } from './settingsText';
 import { LEVEL_WORDS } from './statusBar';
 
@@ -14,6 +14,7 @@ export type SettingsTabDeps = {
   readonly setLevel: (level: Level) => Promise<void>;
   readonly setList: (list: SettingsList, entries: readonly string[]) => Promise<void>;
   readonly setLessonsFolder: (folder: string) => Promise<void>;
+  readonly acceptsLessonsFolder: (folder: string) => boolean;
   readonly listContext: () => ListContext;
   readonly command: () => string;
   readonly clientConfig: () => string;
@@ -134,13 +135,16 @@ export class GatehouseSettingsTab extends PluginSettingTab {
   }
 
   #drawLessonsFolder(container: HTMLElement): void {
-    new Setting(container)
-      .setName('Lessons folder')
-      .setDesc(LESSONS_SENTENCE)
-      .addText((field) => {
-        field.setValue(this.#deps.settings().lessonsFolder);
-        this.#applyOnLeave(field, (text) => this.#deps.setLessonsFolder(parseFolder(text)));
-      });
+    const setting = new Setting(container).setName('Lessons folder').setDesc(LESSONS_SENTENCE);
+    const region = append(container, 'div', 'gatehouse-notes gatehouse-lessons-notes');
+    const showNotes = (text: string): void =>
+      drawNotes(region, notesUnderLessonsFolder(text, this.#deps.acceptsLessonsFolder(parseFolder(text)), this.#deps.listContext().folderPaths));
+    const { lessonsFolder } = this.#deps.settings();
+    setting.addText((field) => {
+      field.setValue(lessonsFolder).onChange(showNotes);
+      this.#applyOnLeave(field, (text) => this.#deps.setLessonsFolder(parseFolder(text)));
+    });
+    showNotes(lessonsFolder);
   }
 
   #drawCopyable(container: HTMLElement, name: string, description: string, text: string): void {

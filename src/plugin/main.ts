@@ -26,7 +26,7 @@ import { GatehouseSettingsTab } from './settingsTab';
 import { clientConfig } from './settingsText';
 import { LEVEL_WORDS, noticesFor, statusText, undoNotice } from './statusBar';
 
-type Gate = { readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly vaultRoot: string; readonly showStatus: () => void };
+type Gate = { readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly vaultRoot: string; readonly showStatus: () => void };
 type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
@@ -109,6 +109,7 @@ export default class GatehousePlugin extends Plugin {
       protectedPaths: this.#settings.protectedPaths,
       readableLinkedFolders: this.#settings.readableLinkedFolders,
     });
+    const lessonsFolderFrom = (folder: string): string | null => acceptedLessonsFolder(folder, policy(), fs);
     const vault = createObsidianVault(this.app, fs);
     const store = createLiveStore(CLOCK);
     const dispatcher = createDispatcher({
@@ -116,7 +117,7 @@ export default class GatehousePlugin extends Plugin {
       fs,
       clock: CLOCK,
       policy,
-      lessonsFolder: () => acceptedLessonsFolder(this.#settings.lessonsFolder, policy(), fs),
+      lessonsFolder: () => lessonsFolderFrom(this.#settings.lessonsFolder),
       level,
       pluginVersion: GATEHOUSE_VERSION,
       newId: () => randomBytes(CHANGE_ID_BYTES).toString('hex'),
@@ -146,7 +147,7 @@ export default class GatehousePlugin extends Plugin {
       clock: CLOCK,
       onState,
     });
-    const gate: Gate = { bridge, dispatcher, vault, store, vaultRoot: fs.vaultRoot, showStatus };
+    const gate: Gate = { lessonsFolderFrom, bridge, dispatcher, vault, store, vaultRoot: fs.vaultRoot, showStatus };
     item.classList.add(CLICKABLE_CLASS);
     item.addEventListener('click', (event) => this.#showMenu(gate, event));
     return gate;
@@ -189,6 +190,7 @@ export default class GatehousePlugin extends Plugin {
       setLevel: (level) => this.#setLevel(gate, level),
       setList: (list, entries) => this.#change({ [list]: entries }),
       setLessonsFolder: (lessonsFolder) => this.#change({ lessonsFolder }),
+      acceptsLessonsFolder: (folder) => gate.lessonsFolderFrom(folder) !== null,
       listContext: () => ({ configDir: vault.configDir, folderPaths: vault.getAllFolders(false).map((folder) => folder.path) }),
       command: gate.bridge.launcherCommand,
       clientConfig: () => clientConfig(launcherPathFor(runtimeDirIn(homedir())), gate.vaultRoot),

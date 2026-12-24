@@ -1,4 +1,4 @@
-import { DEFAULT_PROTECTED_NAMES, checkPath } from '../core/pathPolicy';
+import { DEFAULT_PROTECTED_NAMES, checkPath, isSamePath } from '../core/pathPolicy';
 import type { PathPolicyConfig, PathPurpose } from '../core/pathPolicy';
 import type { RealPathPort } from '../core/ports';
 import { isRecord } from '../core/validate';
@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS: GatehouseSettings = {
 };
 
 const NO_BREAK_SPACES = /[\u00a0\u202f]/gu;
+const SPACES_AND_SLASHES_AT_END = /[\s/]+$/u;
 const PROBE_ROOT = '/vault';
 const PROBE_FILE_NAME = 'x.md';
 const PROBE_FOLDER = 'x';
@@ -38,7 +39,7 @@ const trimmedEntries = (entries: readonly string[]): readonly string[] => entrie
 
 const listOr = (value: unknown, fallback: readonly string[]): readonly string[] => (isStringList(value) ? trimmedEntries(value) : fallback);
 
-export const parseFolder = (text: string): string => text.trim();
+export const parseFolder = (text: string): string => text.replace(SPACES_AND_SLASHES_AT_END, '').trimStart();
 
 export const parseSettings = (stored: unknown): GatehouseSettings => {
   if (!isRecord(stored)) return DEFAULT_SETTINGS;
@@ -91,7 +92,10 @@ export const entriesThatCannotMatch = (entries: readonly string[], list: Setting
 const sameSegments = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length && left.every((segment, index) => segment === right[index]);
 
-export const unmatchedLinkedFolders = (entries: readonly string[], folderPaths: readonly string[]): readonly string[] => {
+export const unmatchedFolders = (entries: readonly string[], folderPaths: readonly string[]): readonly string[] => {
   const folders = folderPaths.map(segmentsOf);
   return entries.filter((entry) => !folders.some((folder) => sameSegments(segmentsOf(entry), folder)));
 };
+
+export const nearTwinOf = (folder: string, folderPaths: readonly string[]): string | null =>
+  unmatchedFolders([folder], folderPaths).length === 0 ? null : (folderPaths.find((path) => isSamePath(path, folder)) ?? null);
