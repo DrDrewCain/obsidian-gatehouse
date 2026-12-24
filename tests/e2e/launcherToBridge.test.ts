@@ -4,8 +4,7 @@ import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { buildAll } from '../../build.mjs';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createAdoptedLessons } from '../../src/core/adoption';
 import { createDispatcher } from '../../src/core/dispatcher';
 import { DEFAULT_PROTECTED_NAMES } from '../../src/core/pathPolicy';
@@ -101,10 +100,6 @@ const signal = () => {
 
 let cleanups: (() => Promise<void> | void)[] = [];
 let world: World | undefined;
-
-beforeAll(async () => {
-  await buildAll();
-});
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
