@@ -83,7 +83,7 @@ const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) =
     const renamed = renames;
     renames = [];
     const input = await deps.vault.read();
-    if (over || shown === null) return;
+    if (shown === null) return;
     if (!sameGraphInput(shown.input, input)) {
       shown.view.setGraph(buildGraph(input), renamed);
       shown.input = input;
