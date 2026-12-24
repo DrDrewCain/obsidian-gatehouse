@@ -34,7 +34,7 @@ export type BrainGraph = {
 
 export type Neighbour = { readonly node: number; readonly link: number };
 
-const keyOf = (path: string): string => path.normalize('NFC');
+export const pathKey = (path: string): string => path.normalize('NFC');
 
 const compareText = (left: string, right: string): number => {
   if (left < right) return -1;
@@ -59,7 +59,7 @@ const nodeFrom = (input: NodeInput): BrainNode => {
 const uniqueNodes = (inputs: readonly NodeInput[]): readonly BrainNode[] => {
   const byKey = new Map<string, BrainNode>();
   for (const input of inputs) {
-    const key = keyOf(input.id);
+    const key = pathKey(input.id);
     if (!byKey.has(key)) byKey.set(key, nodeFrom(input));
   }
   return [...byKey.entries()].sort(([left], [right]) => compareText(left, right)).map(([, node]) => node);
@@ -68,8 +68,8 @@ const uniqueNodes = (inputs: readonly NodeInput[]): readonly BrainNode[] => {
 const checkedLinks = (inputs: readonly LinkInput[], indexByPath: ReadonlyMap<string, number>, count: number): readonly BrainLink[] => {
   const byPair = new Map<number, BrainLink>();
   for (const { from, to } of inputs) {
-    const source = indexByPath.get(keyOf(from));
-    const target = indexByPath.get(keyOf(to));
+    const source = indexByPath.get(pathKey(from));
+    const target = indexByPath.get(pathKey(to));
     if (source === undefined || target === undefined || source === target) continue;
     const pair = Math.min(source, target) * count + Math.max(source, target);
     const kept = byPair.get(pair);
@@ -108,7 +108,7 @@ const adjacencyOf = (links: readonly BrainLink[], degree: Uint32Array): Adjacenc
 
 export const buildGraph = (input: GraphInput): BrainGraph => {
   const nodes = uniqueNodes(input.nodes);
-  const indexByPath = new Map(nodes.map((node, index) => [keyOf(node.id), index]));
+  const indexByPath = new Map(nodes.map((node, index) => [pathKey(node.id), index]));
   const links = checkedLinks(input.links, indexByPath, nodes.length);
   const degree = degreesOf(links, nodes.length);
   const groups = [...new Set(nodes.map((node) => node.group))].sort(compareText);
@@ -116,7 +116,7 @@ export const buildGraph = (input: GraphInput): BrainGraph => {
 };
 
 export const indexOfPath = (graph: BrainGraph, path: string | null): number | null =>
-  path === null ? null : graph.indexByPath.get(keyOf(path)) ?? null;
+  path === null ? null : graph.indexByPath.get(pathKey(path)) ?? null;
 
 export const neighboursOf = ({ adjacency }: BrainGraph, node: number): readonly Neighbour[] => {
   const found: Neighbour[] = [];
