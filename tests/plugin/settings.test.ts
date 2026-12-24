@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PROTECTED_NAMES } from '../../src/core/pathPolicy';
-import { DEFAULT_SETTINGS, entriesThatCannotMatch, parseList, parseSettings, unmatchedLinkedFolders } from '../../src/plugin/settings';
+import type { PathPolicyConfig } from '../../src/core/pathPolicy';
+import { DEFAULT_SETTINGS, acceptedLessonsFolder, entriesThatCannotMatch, parseList, parseSettings, unmatchedLinkedFolders } from '../../src/plugin/settings';
 import type { GatehouseSettings } from '../../src/plugin/settings';
+import { createFakeRealPath } from '../core/fakeRealPath';
 
 const NBSP = String.fromCodePoint(0xa0);
 const NNBSP = String.fromCodePoint(0x202f);
@@ -10,8 +12,8 @@ const COMBINING_ACUTE = String.fromCodePoint(0x301);
 const E_ACUTE = String.fromCodePoint(0xe9);
 
 describe('DEFAULT_SETTINGS', () => {
-  it('is level off, the default protected names and two empty lists', () => {
-    const expected: GatehouseSettings = { level: 'off', protectedNames: DEFAULT_PROTECTED_NAMES, protectedPaths: [], readableLinkedFolders: [] };
+  it('is level off, the default protected names and two empty lists, and the folder Lessons', () => {
+    const expected: GatehouseSettings = { level: 'off', protectedNames: DEFAULT_PROTECTED_NAMES, protectedPaths: [], readableLinkedFolders: [], lessonsFolder: 'Lessons' };
     expect(DEFAULT_SETTINGS).toStrictEqual(expected);
   });
 });
@@ -44,6 +46,7 @@ describe('parseSettings', () => {
       protectedNames: ['RULES.md'],
       protectedPaths: ['Private', 'Journal/today.md'],
       readableLinkedFolders: ['Linked'],
+      lessonsFolder: 'Brain/Lessons',
     };
     expect(parseSettings(stored)).toStrictEqual(stored);
   });
@@ -63,11 +66,38 @@ describe('parseSettings', () => {
       protectedNames: ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'],
       protectedPaths: ['Private'],
       readableLinkedFolders: ['Linked'],
+      lessonsFolder: 'Lessons',
     });
   });
 
   it('turns a stored protectedNames of one blank entry into the empty list, not the default', () => {
     expect(parseSettings({ protectedNames: ['  '] })).toStrictEqual({ ...DEFAULT_SETTINGS, protectedNames: [] });
+  });
+});
+
+describe('the lessons folder', () => {
+  it.each([
+    { stored: ` Brain/Lessons${NBSP}`, lessonsFolder: 'Brain/Lessons' },
+    { stored: '', lessonsFolder: '' },
+    { stored: '  ', lessonsFolder: '' },
+    { stored: 7, lessonsFolder: 'Lessons' },
+    { stored: null, lessonsFolder: 'Lessons' },
+  ])('is read from $stored as "$lessonsFolder"', ({ stored, lessonsFolder }) => {
+    expect(parseSettings({ lessonsFolder: stored })).toStrictEqual({ ...DEFAULT_SETTINGS, lessonsFolder });
+  });
+
+  it.each([
+    { folder: 'Lessons', accepted: 'Lessons' },
+    { folder: 'Not/There yet', accepted: 'Not/There yet' },
+    { folder: '', accepted: null },
+    { folder: '../up', accepted: null },
+    { folder: '.obsidian', accepted: null },
+    { folder: 'Lessons/', accepted: null },
+    { folder: 'Outside', accepted: null },
+  ])('is $accepted for "$folder" once the policy has judged it', ({ folder, accepted }) => {
+    const policy: PathPolicyConfig = { configDir: '.obsidian', protectedNames: [], protectedPaths: [], readableLinkedFolders: [] };
+    const fs = createFakeRealPath({ root: '/vault', files: ['/vault/Lessons/a.md'], links: { '/vault/Outside': '/elsewhere' } });
+    expect(acceptedLessonsFolder(folder, policy, fs)).toBe(accepted);
   });
 });
 

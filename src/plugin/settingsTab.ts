@@ -3,7 +3,7 @@ import type { App, Plugin, TextAreaComponent, TextComponent } from 'obsidian';
 import { LEVELS } from '../shared/protocol';
 import type { Level } from '../shared/protocol';
 import { visible } from './describe';
-import { parseList } from './settings';
+import { parseFolder, parseList } from './settings';
 import type { GatehouseSettings, SettingsList } from './settings';
 import { LEVEL_SENTENCES, notesUnder } from './settingsText';
 import type { ListContext, ListNote } from './settingsText';
@@ -13,6 +13,7 @@ export type SettingsTabDeps = {
   readonly settings: () => GatehouseSettings;
   readonly setLevel: (level: Level) => Promise<void>;
   readonly setList: (list: SettingsList, entries: readonly string[]) => Promise<void>;
+  readonly setLessonsFolder: (folder: string) => Promise<void>;
   readonly listContext: () => ListContext;
   readonly command: () => string;
   readonly clientConfig: () => string;
@@ -28,6 +29,8 @@ const LIST_BOXES: readonly ListBox[] = [
   { list: 'protectedPaths', name: 'Protected paths', description: 'Agents may read these notes and folders and never change them. One entry per line.' },
   { list: 'readableLinkedFolders', name: 'Linked folders agents may read', description: 'Folders in the vault that are links to a place outside it. One entry per line.' },
 ];
+const LESSONS_SENTENCE =
+  'Agents keep what they learn here, one note per lesson. Only the lesson tools can change these notes. Leave it empty to switch lessons off.';
 const SCOPE_SENTENCE = 'Claude Code adds this for the project folder you run it in. Put --scope user after add to have it in every project.';
 const COPY = 'Copy';
 const COPIED = 'Copied';
@@ -65,6 +68,7 @@ export class GatehouseSettingsTab extends PluginSettingTab {
     containerEl.replaceChildren();
     this.#drawLevel(containerEl);
     for (const box of LIST_BOXES) this.#drawList(containerEl, box);
+    this.#drawLessonsFolder(containerEl);
     new Setting(containerEl).setName('Connect an agent').setHeading();
     this.#drawCopyable(containerEl, 'Claude Code', 'Run this command in a terminal.', this.#deps.command());
     append(containerEl, 'p', 'gatehouse-note', SCOPE_SENTENCE);
@@ -127,6 +131,16 @@ export class GatehouseSettingsTab extends PluginSettingTab {
       this.#applyOnLeave(area, (text) => this.#deps.setList(list, parseList(text)));
     });
     showNotes(entries);
+  }
+
+  #drawLessonsFolder(container: HTMLElement): void {
+    new Setting(container)
+      .setName('Lessons folder')
+      .setDesc(LESSONS_SENTENCE)
+      .addText((field) => {
+        field.setValue(this.#deps.settings().lessonsFolder);
+        this.#applyOnLeave(field, (text) => this.#deps.setLessonsFolder(parseFolder(text)));
+      });
   }
 
   #drawCopyable(container: HTMLElement, name: string, description: string, text: string): void {

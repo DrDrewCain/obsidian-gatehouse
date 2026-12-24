@@ -5,6 +5,7 @@ import type { WorkspaceLeaf } from 'obsidian';
 import { createDispatcher } from '../core/dispatcher';
 import type { Dispatcher } from '../core/dispatcher';
 import type { LiveEvent } from '../core/events';
+import type { PathPolicyConfig } from '../core/pathPolicy';
 import type { Clock, VaultPort } from '../core/ports';
 import { LEVELS, LIMITS } from '../shared/protocol';
 import type { BridgeError, Level, UndoResult } from '../shared/protocol';
@@ -19,8 +20,8 @@ import { GatehouseLiveView, LIVE_VIEW_TYPE } from './liveView';
 import { createNodeRealPath } from './nodeRealPath';
 import { createObsidianVault } from './obsidianVault';
 import { createQueue } from './queue';
-import { DEFAULT_SETTINGS, parseSettings } from './settings';
-import type { GatehouseSettings, SettingsList } from './settings';
+import { DEFAULT_SETTINGS, acceptedLessonsFolder, parseSettings } from './settings';
+import type { GatehouseSettings } from './settings';
 import { GatehouseSettingsTab } from './settingsTab';
 import { clientConfig } from './settingsText';
 import { LEVEL_WORDS, noticesFor, statusText, undoNotice } from './statusBar';
@@ -102,18 +103,20 @@ export default class GatehousePlugin extends Plugin {
     const vaultBasePath = adapter.getBasePath();
     const fs = createNodeRealPath(vaultBasePath, (path) => adapter.getFullPath(path));
     const level = (): Level => this.#settings.level;
+    const policy = (): PathPolicyConfig => ({
+      configDir: this.app.vault.configDir,
+      protectedNames: this.#settings.protectedNames,
+      protectedPaths: this.#settings.protectedPaths,
+      readableLinkedFolders: this.#settings.readableLinkedFolders,
+    });
     const vault = createObsidianVault(this.app, fs);
     const store = createLiveStore(CLOCK);
     const dispatcher = createDispatcher({
       vault,
       fs,
       clock: CLOCK,
-      policy: () => ({
-        configDir: this.app.vault.configDir,
-        protectedNames: this.#settings.protectedNames,
-        protectedPaths: this.#settings.protectedPaths,
-        readableLinkedFolders: this.#settings.readableLinkedFolders,
-      }),
+      policy,
+      lessonsFolder: () => acceptedLessonsFolder(this.#settings.lessonsFolder, policy(), fs),
       level,
       pluginVersion: GATEHOUSE_VERSION,
       newId: () => randomBytes(CHANGE_ID_BYTES).toString('hex'),
@@ -184,7 +187,8 @@ export default class GatehousePlugin extends Plugin {
     return new GatehouseSettingsTab(this.app, this, {
       settings: () => this.#settings,
       setLevel: (level) => this.#setLevel(gate, level),
-      setList: (list, entries) => this.#setList(list, entries),
+      setList: (list, entries) => this.#change({ [list]: entries }),
+      setLessonsFolder: (lessonsFolder) => this.#change({ lessonsFolder }),
       listContext: () => ({ configDir: vault.configDir, folderPaths: vault.getAllFolders(false).map((folder) => folder.path) }),
       command: gate.bridge.launcherCommand,
       clientConfig: () => clientConfig(launcherPathFor(runtimeDirIn(homedir())), gate.vaultRoot),
@@ -220,9 +224,9 @@ export default class GatehousePlugin extends Plugin {
     await Promise.all([this.#apply(gate), this.#save()]);
   }
 
-  async #setList(list: SettingsList, entries: readonly string[]): Promise<void> {
+  async #change(change: Partial<GatehouseSettings>): Promise<void> {
     if (this.#unloaded) return;
-    this.#settings = { ...this.#settings, [list]: entries };
+    this.#settings = { ...this.#settings, ...change };
     await this.#save();
   }
 

@@ -352,7 +352,36 @@ describe('the settings tab', () => {
     expect(world.controls.savedData()).toEqual([]);
   });
 
-  it.each(['Protected file names', 'Protected paths', 'Linked folders agents may read'])('saves nothing when the person leaves %s as it was', async (name) => {
+  it('shows the lessons folder with what it means', async () => {
+    const world = await loadAndReady('off');
+    const setting = settingNamed(openTab(world), 'Lessons folder');
+    expect([setting.value?.value, setting.value?.inputEl.tagName, setting.description]).toEqual([
+      'Lessons',
+      'input',
+      'Agents keep what they learn here, one note per lesson. Only the lesson tools can change these notes. Leave it empty to switch lessons off.',
+    ]);
+  });
+
+  it('guards the lessons folder, and another one once the person leaves the field', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    const client = clientOf(world);
+    const create = (path: string): Promise<unknown> => client.call('notes.create', { path, content: 'x' });
+    expect(await create('Lessons/a.md')).toMatchObject(FORBIDDEN);
+    const tab = openTab(world);
+    await enter(tab, 'Lessons folder', ' Learned ');
+    expect(await create('Lessons/a.md')).toMatchObject(FORBIDDEN);
+    expect(world.controls.savedData()).toEqual([]);
+    leave(tab, 'Lessons folder');
+    expect(await create('Lessons/a.md')).toMatchObject({ ok: true });
+    expect(await create('Learned/a.md')).toMatchObject(FORBIDDEN);
+    await vi.waitFor(() => expect(world.controls.savedData()).toEqual([{ ...DEFAULT_SETTINGS, level: 'edit', lessonsFolder: 'Learned' }]));
+    await enter(tab, 'Lessons folder', '');
+    leave(tab, 'Lessons folder');
+    expect(await create('Learned/a.md')).toMatchObject({ ok: true });
+  });
+
+  it.each(['Protected file names', 'Protected paths', 'Linked folders agents may read', 'Lessons folder'])('saves nothing when the person leaves %s as it was', async (name) => {
     const world = await loadAndReady('off');
     const tab = openTab(world);
     leave(tab, name);

@@ -1,101 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { createDispatcher } from '../../src/core/dispatcher';
-import type { Dispatcher, DispatcherDeps, Handled } from '../../src/core/dispatcher';
+import type { DispatcherDeps, Handled } from '../../src/core/dispatcher';
 import { PERSON } from '../../src/core/events';
-import type { LiveEvent } from '../../src/core/events';
 import { sha256Hex } from '../../src/core/hash';
-import { DEFAULT_PROTECTED_NAMES } from '../../src/core/pathPolicy';
-import type { PathPolicyConfig } from '../../src/core/pathPolicy';
 import type { VaultPort } from '../../src/core/ports';
 import { utf8Length } from '../../src/core/utf8';
 import { INTERNAL_MESSAGE, LIMITS, PROTOCOL_VERSION } from '../../src/shared/protocol';
-import type { BridgeError, ErrorCode, Level } from '../../src/shared/protocol';
+import type { Level } from '../../src/shared/protocol';
 import { err, ok } from '../../src/shared/result';
-import type { Result } from '../../src/shared/result';
-import { createFakeRealPath } from './fakeRealPath';
-import { createFakeVault } from './fakeVault';
-import type { FakeVault } from './fakeVault';
+import { CLIENT, DEFAULT_POLICY, PLUGIN_VERSION, START, codeOf, codeOfResult, createWorld } from './dispatcherWorld';
+import type { World } from './dispatcherWorld';
 
-const ROOT = '/vault';
-const START = Date.UTC(2026, 0, 2, 3, 4, 5);
 const START_ISO = new Date(START).toISOString();
-const CLIENT = 'agent-one';
-const PLUGIN_VERSION = '0.1.0';
 const NOTE = '# A\n\nalpha\n\n# B\n\nbeta\n';
 const INTERNAL = { code: 'INTERNAL', message: INTERNAL_MESSAGE } as const;
-const DEFAULT_POLICY: PathPolicyConfig = {
-  configDir: '.obsidian',
-  protectedNames: DEFAULT_PROTECTED_NAMES,
-  protectedPaths: [],
-  readableLinkedFolders: [],
-};
 const LINKED = { '/vault/Linked': '/outside/linked' };
-
-type ManualClock = { readonly now: () => number; readonly advance: (ms: number) => void };
-type State = { level: Level; policy: PathPolicyConfig };
-type Hooks = { listener: (event: LiveEvent) => void };
-type Options = {
-  readonly notes?: Readonly<Record<string, string>>;
-  readonly files?: readonly string[];
-  readonly links?: Readonly<Record<string, string>>;
-  readonly level?: Level;
-  readonly readMs?: number;
-  readonly deps?: (deps: DispatcherDeps) => DispatcherDeps;
-};
-type World = {
-  readonly clock: ManualClock;
-  readonly vault: FakeVault;
-  readonly state: State;
-  readonly events: LiveEvent[];
-  readonly hooks: Hooks;
-  readonly dispatcher: Dispatcher;
-  readonly handle: (method: string, params: unknown, client?: string) => Promise<Handled>;
-};
-
-const createClock = (): ManualClock => {
-  let time = START;
-  return {
-    now: () => time,
-    advance: (ms) => {
-      time += ms;
-    },
-  };
-};
-
-const createWorld = (options: Options = {}): World => {
-  const clock = createClock();
-  const notes = options.notes ?? {};
-  const readMs = options.readMs;
-  const vault = createFakeVault(notes, clock, readMs === undefined ? undefined : () => clock.advance(readMs));
-  const files = options.files ?? Object.keys(notes).map((path) => `${ROOT}/${path}`);
-  const fs = createFakeRealPath({ root: ROOT, files, links: options.links ?? {} });
-  const state: State = { level: options.level ?? 'edit', policy: DEFAULT_POLICY };
-  const events: LiveEvent[] = [];
-  const hooks: Hooks = { listener: () => undefined };
-  let ids = 0;
-  const deps: DispatcherDeps = {
-    vault,
-    fs,
-    clock,
-    policy: () => state.policy,
-    level: () => state.level,
-    pluginVersion: PLUGIN_VERSION,
-    newId: () => {
-      ids += 1;
-      return ids.toString(16).padStart(12, '0');
-    },
-    onEvent: (event) => {
-      events.push(event);
-      hooks.listener(event);
-    },
-  };
-  const dispatcher = createDispatcher(options.deps === undefined ? deps : options.deps(deps));
-  return { clock, vault, state, events, hooks, dispatcher, handle: (method, params, client = CLIENT) => dispatcher.handle(client, method, params) };
-};
-
-const codeOfResult = (outcome: Result<unknown, BridgeError>): ErrorCode | null => (outcome.ok ? null : outcome.error.code);
-
-const codeOf = (handled: Handled): ErrorCode | null => codeOfResult(handled.outcome);
 
 const withVault = (change: Partial<VaultPort>) => (deps: DispatcherDeps): DispatcherDeps => ({ ...deps, vault: { ...deps.vault, ...change } });
 

@@ -44,6 +44,7 @@ describe('the command a person pastes', () => {
       fs: createFakeRealPath({ root: vaultPath, files: [`${vaultPath}/a.md`], links: {} }),
       clock,
       policy: () => ({ configDir: '.obsidian', protectedNames: DEFAULT_PROTECTED_NAMES, protectedPaths: [], readableLinkedFolders: [] }),
+      lessonsFolder: () => 'Lessons',
       level: () => 'read',
       pluginVersion: '0.1.0',
       newId: () => '000000000001',

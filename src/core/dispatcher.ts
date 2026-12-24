@@ -30,7 +30,7 @@ import { createJournal } from './journal';
 import type { Journal, JournalEntry, NewJournalEntry } from './journal';
 import { allows, requiredLevel } from './levels';
 import { checkPath } from './pathPolicy';
-import type { PathPolicyConfig, PathPurpose } from './pathPolicy';
+import type { PathPolicyConfig } from './pathPolicy';
 import type { Clock, NoteStat, RealPathPort, VaultPort } from './ports';
 import { isMethod, parseParams } from './schemas';
 import type { ParsedRequest } from './schemas';
@@ -43,6 +43,7 @@ export type DispatcherDeps = {
   readonly fs: RealPathPort;
   readonly clock: Clock;
   readonly policy: () => PathPolicyConfig;
+  readonly lessonsFolder: () => string | null;
   readonly level: () => Level;
   readonly pluginVersion: string;
   readonly newId: () => string;
@@ -154,14 +155,21 @@ const settle = async <T>(
 
 const unaddressed = <T>(run: () => Promise<Done<T>>): Work<T> => ({ path: null, heading: null, run });
 
+const guardedPolicy = (deps: DispatcherDeps): PathPolicyConfig => {
+  const policy = deps.policy();
+  const lessonsFolder = deps.lessonsFolder();
+  return lessonsFolder === null ? policy : { ...policy, protectedPaths: [...policy.protectedPaths, lessonsFolder] };
+};
+
 const admitPath = <T>(
   context: Context,
   input: string,
-  purpose: PathPurpose,
+  purpose: 'read' | 'write' | 'create',
   heading: string | undefined,
   work: (path: string) => Promise<Done<T>>,
 ): Result<Work<T>, BridgeError> => {
-  const path = checkPath(input, purpose, context.deps.policy(), context.deps.fs);
+  const { deps } = context;
+  const path = checkPath(input, purpose, purpose === 'read' ? deps.policy() : guardedPolicy(deps), deps.fs);
   if (!path.ok) return path;
   return ok({ path: path.value, heading: heading ?? null, run: () => work(path.value) });
 };

@@ -10,6 +10,7 @@ export type GatehouseSettings = {
   readonly protectedNames: readonly string[];
   readonly protectedPaths: readonly string[];
   readonly readableLinkedFolders: readonly string[];
+  readonly lessonsFolder: string;
 };
 export type SettingsList = 'protectedNames' | 'protectedPaths' | 'readableLinkedFolders';
 
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS: GatehouseSettings = {
   protectedNames: DEFAULT_PROTECTED_NAMES,
   protectedPaths: [],
   readableLinkedFolders: [],
+  lessonsFolder: 'Lessons',
 };
 
 const NO_BREAK_SPACES = /[\u00a0\u202f]/gu;
@@ -36,6 +38,8 @@ const trimmedEntries = (entries: readonly string[]): readonly string[] => entrie
 
 const listOr = (value: unknown, fallback: readonly string[]): readonly string[] => (isStringList(value) ? trimmedEntries(value) : fallback);
 
+export const parseFolder = (text: string): string => text.trim();
+
 export const parseSettings = (stored: unknown): GatehouseSettings => {
   if (!isRecord(stored)) return DEFAULT_SETTINGS;
   return {
@@ -43,10 +47,16 @@ export const parseSettings = (stored: unknown): GatehouseSettings => {
     protectedNames: listOr(stored['protectedNames'], DEFAULT_SETTINGS.protectedNames),
     protectedPaths: listOr(stored['protectedPaths'], DEFAULT_SETTINGS.protectedPaths),
     readableLinkedFolders: listOr(stored['readableLinkedFolders'], DEFAULT_SETTINGS.readableLinkedFolders),
+    lessonsFolder: typeof stored['lessonsFolder'] === 'string' ? parseFolder(stored['lessonsFolder']) : DEFAULT_SETTINGS.lessonsFolder,
   };
 };
 
 export const parseList = (text: string): readonly string[] => trimmedEntries(text.split('\n'));
+
+export const acceptedLessonsFolder = (folder: string, policy: PathPolicyConfig, fs: RealPathPort): string | null => {
+  const checked = checkPath(folder, 'folder', policy, fs);
+  return checked.ok ? checked.value : null;
+};
 
 const segmentsOf = (entry: string): readonly string[] => entry.normalize('NFC').split('/').filter(isPresent);
 

@@ -140,6 +140,7 @@ const newDispatcher = (made: World) => {
     fs: createFakeRealPath({ root: made.vaultPath, files: Object.keys(made.vault.contents()).map((path) => `${made.vaultPath}/${path}`), links: {} }),
     clock: { now: () => Date.now() },
     policy: () => ({ configDir: '.obsidian', protectedNames: DEFAULT_PROTECTED_NAMES, protectedPaths: [], readableLinkedFolders: [] }),
+    lessonsFolder: () => 'Lessons',
     level: () => made.state.level,
     pluginVersion: '0.1.0',
     newId: () => {
