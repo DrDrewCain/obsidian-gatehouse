@@ -11,9 +11,8 @@ const ALLOWED_EXTERNALS = {
   main: ['obsidian', ...LAUNCHER_EXTERNALS],
 };
 
-const ALLOWED_PACKAGE_FILES = {
-  main: /^node_modules\/(?:\.pnpm\/three@[^/]+\/node_modules\/)?three\/(?!.*node_modules\/)/,
-};
+const BUNDLES_WITH_THREE = ['main'];
+const THREE_IMPORTERS = 'src/brain/';
 
 const DEMO_FILES = {
   main: ['src/brain/harness.ts', 'src/brain/sample.ts'],
@@ -23,7 +22,12 @@ const bareName = (specifier) => specifier.replace(/^node:/, '');
 
 const bundleName = (metaPath) => basename(metaPath, '.meta.json');
 
-const isAllowedInput = (name, input) => input.startsWith('src/') || ALLOWED_PACKAGE_FILES[name]?.test(input) === true;
+const isOfThree = (input, pinned) => {
+  const folder = `node_modules/.pnpm/three@${pinned}/node_modules/three/`;
+  return input.startsWith(folder) && !input.slice(folder.length).includes('node_modules/');
+};
+
+const isAllowedInput = (name, input, pinned) => input.startsWith('src/') || (BUNDLES_WITH_THREE.includes(name) && isOfThree(input, pinned));
 
 const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 
@@ -32,10 +36,15 @@ const metaFiles = async () => {
   return names.filter((name) => name.endsWith('.meta.json')).map((name) => join(DIST, name));
 };
 
-const outsideProblems = (metaPath, meta) =>
+const outsideProblems = (metaPath, meta, pinned) =>
   Object.keys(meta.inputs)
-    .filter((input) => !isAllowedInput(bundleName(metaPath), input))
+    .filter((input) => !isAllowedInput(bundleName(metaPath), input, pinned))
     .map((input) => `${metaPath}: bundled input outside src/: ${input}`);
+
+const threeProblems = (metaPath, meta, pinned) =>
+  Object.entries(meta.inputs)
+    .filter(([file, { imports }]) => !file.startsWith(THREE_IMPORTERS) && !isOfThree(file, pinned) && imports.some(({ path }) => isOfThree(path, pinned)))
+    .map(([file]) => `${metaPath}: ${file} imports three, which only ${THREE_IMPORTERS} may`);
 
 const demoProblems = (metaPath, meta) =>
   (DEMO_FILES[bundleName(metaPath)] ?? [])
@@ -60,24 +69,20 @@ const importProblems = (metaPath, meta) => {
     .map(({ file, module }) => `${metaPath}: ${file} imports ${module}, which is not on the list`);
 };
 
-export const bundleProblems = (metaPath, meta) => [...outsideProblems(metaPath, meta), ...demoProblems(metaPath, meta), ...importProblems(metaPath, meta)];
+export const bundleProblems = (metaPath, meta, pinnedThree) => [...outsideProblems(metaPath, meta, pinnedThree), ...threeProblems(metaPath, meta, pinnedThree), ...demoProblems(metaPath, meta), ...importProblems(metaPath, meta)];
 
 const missingBundles = (metas) => {
   const built = metas.map(bundleName);
   return Object.keys(ALLOWED_EXTERNALS).filter((name) => !built.includes(name));
 };
 
-const declaredDependencies = async () => {
-  const pkg = await readJson('package.json');
-  return Object.keys(pkg.dependencies ?? {});
-};
-
 const main = async () => {
   const failures = [];
   const metas = await metaFiles();
+  const { dependencies = {}, devDependencies = {} } = await readJson('package.json');
   for (const name of missingBundles(metas)) failures.push(`no metafile for bundle ${name} in ${DIST}`);
-  for (const metaPath of metas) failures.push(...bundleProblems(metaPath, await readJson(metaPath)));
-  for (const name of await declaredDependencies()) {
+  for (const metaPath of metas) failures.push(...bundleProblems(metaPath, await readJson(metaPath), devDependencies.three));
+  for (const name of Object.keys(dependencies)) {
     failures.push(`package.json: dependencies must be empty, found ${name}`);
   }
   if (failures.length === 0) return;
