@@ -372,11 +372,11 @@ describe('the built launcher with a bridge', () => {
     expect(reply.texts[1]).toBe(NOTE);
   });
 
-  it('remembers a lesson, recalls it, takes the mark of a second session of the same program and recalls its counts', async () => {
+  it('remembers a lesson, recalls it, takes the marks of a second client and of a later session of the first, and recalls the counts', async () => {
     const made = makeWorld();
-    await startBridge(made);
+    const bridge = await startBridge(made);
     const writer = await launch(made, fakeVaultArgs(made), {}, 'writer');
-    const reader = await launch(made, fakeVaultArgs(made), {}, 'writer');
+    const reader = await launch(made, fakeVaultArgs(made), {}, 'reader');
     const remembered = await writer.call('remember_lesson', { title: 'Retry once', statement: 'A flaky call works the second time.', evidence: 'Seen twice.' });
     expect(JSON.parse(firstText(remembered))).toMatchObject({ path: 'Lessons/Retry once.md', level: 0 });
     const recalled = await reader.call('recall_lessons', { query: 'flaky' });
@@ -390,6 +390,11 @@ describe('the built launcher with a bridge', () => {
     const forged = await reader.call('set_property', { path: 'Lessons/Retry once.md', key: 'confirmed', value: true });
     expect(firstText(forged).startsWith('FORBIDDEN_PATH')).toBe(true);
     expect(JSON.parse(firstText(await reader.call('review_lessons', {})))).toEqual({ groups: [], nextLevel: 1, truncated: false });
+    await writer.client.close();
+    await bridge.untilClients(1);
+    const later = await launch(made, fakeVaultArgs(made), {}, 'writer');
+    const markedLater = await later.call('mark_lesson', { path: 'Lessons/Retry once.md', verdict: 'helped' });
+    expect(JSON.parse(firstText(markedLater))).toMatchObject({ helped: 2, wrong: 0, retired: false });
   });
 
   it('writes nothing to standard error while it works', async () => {
