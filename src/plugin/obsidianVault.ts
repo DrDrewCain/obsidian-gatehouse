@@ -1,5 +1,5 @@
 import { FileSystemAdapter, MarkdownView, TFile, TFolder, normalizePath } from 'obsidian';
-import type { App, TAbstractFile } from 'obsidian';
+import type { App, TAbstractFile, WorkspaceLeaf } from 'obsidian';
 import { READ_EXTENSIONS } from '../core/pathPolicy';
 import type { ModifyOutcome, NoteStat, RealPathPort, VaultPort } from '../core/ports';
 import { isRecord } from '../core/validate';
@@ -111,6 +111,22 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     for (const folder of folders) await app.vault.createFolder(folder.path);
   };
 
+  const allTabs = (): readonly WorkspaceLeaf[] => {
+    const tabs: WorkspaceLeaf[] = [];
+    app.workspace.iterateAllLeaves((tab) => {
+      tabs.push(tab);
+    });
+    return tabs;
+  };
+
+  let keptTab: WorkspaceLeaf | null = null;
+
+  const ownTab = (): WorkspaceLeaf => {
+    if (keptTab !== null && allTabs().includes(keptTab)) return keptTab;
+    keptTab = app.workspace.getLeaf('tab');
+    return keptTab;
+  };
+
   return {
     name: app.vault.getName(),
     listNotes: () => app.vault.getFiles().filter(isNote).map(statOf),
@@ -153,12 +169,14 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     },
     open: async (path, heading) => {
       const file = noteAt(path);
-      const leaf = app.workspace.getLeaf(false);
-      if (heading === null) {
-        await leaf.openFile(file);
-        return;
-      }
-      await leaf.openFile(file, { eState: { subpath: `#${heading}` } });
+      const place = heading === null ? {} : { eState: { subpath: `#${heading}` } };
+      await ownTab().openFile(file, { active: false, ...place });
+    },
+    show: async (path) => {
+      const file = noteAt(path);
+      const tab = ownTab();
+      await tab.openFile(file, { active: true });
+      await app.workspace.revealLeaf(tab);
     },
   };
 };

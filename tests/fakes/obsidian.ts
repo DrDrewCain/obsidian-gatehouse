@@ -4,6 +4,8 @@ export type Call = { readonly method: string; readonly path: string | null; read
 
 type TrashAnswer = 'true' | 'nothing' | 'false' | 'kept' | 'rejects';
 
+type Tab = { readonly path: string | null; readonly active: boolean };
+
 export type AppControls = {
   readonly addNote: (path: string, content: string, mtime?: number) => void;
   readonly addFolder: (path: string) => void;
@@ -11,6 +13,9 @@ export type AppControls = {
   readonly storeAs: (vaultPath: string, fullPath: string) => void;
   readonly answerLookup: (asked: string, answeredPath: string) => void;
   readonly showInView: (path: string, typed: string | null) => void;
+  readonly activateTab: (path: string) => void;
+  readonly closeTab: (path: string) => void;
+  readonly tabs: () => readonly Tab[];
   readonly failProcess: (error: Error) => void;
   readonly answerTrash: (answer: TrashAnswer) => void;
   readonly useAdapterOtherThanDisk: () => void;
@@ -47,6 +52,7 @@ type Store = {
   readonly storedNames: Map<string, string>;
   readonly lookupAnswers: Map<string, string>;
   readonly leaves: WorkspaceLeaf[];
+  activeLeaf: WorkspaceLeaf | null;
   basePath: string;
   processFailure: Error | null;
   trashAnswer: TrashAnswer;
@@ -448,12 +454,19 @@ export class WorkspaceLeaf {
     leafStores.set(this, store);
   }
 
+  detach(): void {
+    const store = storeOfLeaf(this);
+    store.leaves.splice(store.leaves.indexOf(this), 1);
+    if (store.activeLeaf === this) store.activeLeaf = null;
+  }
+
   async openFile(file: TFile, openState?: Record<string, unknown>): Promise<void> {
     const store = storeOfLeaf(this);
     record(store, 'openFile', file.path, JSON.stringify(openState ?? null));
     const view = new MarkdownView(this);
     view.file = heldFile(store, file);
     this.view = view;
+    if (openState?.['active'] !== false) store.activeLeaf = this;
   }
 
   async setViewState(state: { readonly type: string }): Promise<void> {
@@ -500,6 +513,8 @@ export class Workspace {
 
   getLeaf(newLeaf?: boolean | 'tab' | 'split' | 'window'): WorkspaceLeaf {
     record(this.#store, 'getLeaf', null, JSON.stringify(newLeaf ?? null));
+    const { activeLeaf } = this.#store;
+    if (newLeaf !== true && typeof newLeaf !== 'string' && activeLeaf !== null) return activeLeaf;
     const leaf = new WorkspaceLeaf(this.#store);
     this.#store.leaves.push(leaf);
     return leaf;
@@ -552,6 +567,7 @@ const createStore = (): Store => ({
   storedNames: new Map(),
   lookupAnswers: new Map(),
   leaves: [],
+  activeLeaf: null,
   basePath: DEFAULT_BASE_PATH,
   processFailure: null,
   trashAnswer: 'true',
@@ -615,6 +631,14 @@ const showPath = (store: Store, path: string, typed: string | null): void => {
   store.leaves.push(leaf);
 };
 
+const pathShownIn = (leaf: WorkspaceLeaf): string | null => (leaf.view instanceof MarkdownView ? (leaf.view.file?.path ?? null) : null);
+
+const tabShowing = (store: Store, path: string): WorkspaceLeaf => {
+  const leaf = store.leaves.find((candidate) => pathShownIn(candidate) === path);
+  if (leaf === undefined) throw new Error('The stand-in has no tab that shows that path.');
+  return leaf;
+};
+
 const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppControls => ({
   addNote: (path, content, mtime = 1) => addNotePath(store, vault, path, content, mtime),
   addFolder: (path) => addFolderPath(store, vault, path),
@@ -628,6 +652,11 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
     store.lookupAnswers.set(asked, answeredPath);
   },
   showInView: (path, typed) => showPath(store, path, typed),
+  activateTab: (path) => {
+    store.activeLeaf = tabShowing(store, path);
+  },
+  closeTab: (path) => tabShowing(store, path).detach(),
+  tabs: () => store.leaves.map((leaf) => ({ path: pathShownIn(leaf), active: leaf === store.activeLeaf })),
   failProcess: (error) => {
     store.processFailure = error;
   },

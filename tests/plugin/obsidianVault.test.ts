@@ -73,13 +73,14 @@ const USES = {
   setProperty: (vault, path) => vault.setProperty(path, 'status', 'done'),
   trash: (vault, path) => vault.trash(path),
   open: (vault, path) => vault.open(path, null),
+  show: (vault, path) => vault.show(path),
   create: (vault, path) => vault.create(path, 'new\n'),
 } as const satisfies Readonly<Record<string, Use>>;
 
 type UseName = keyof typeof USES;
 
-const EVERY_USE: readonly UseName[] = ['stat', 'exists', 'read', 'modify', 'setProperty', 'trash', 'open', 'create'];
-const USES_OF_A_NOTE: readonly UseName[] = ['stat', 'read', 'modify', 'setProperty', 'trash', 'open'];
+const EVERY_USE: readonly UseName[] = ['stat', 'exists', 'read', 'modify', 'setProperty', 'trash', 'open', 'show', 'create'];
+const USES_OF_A_NOTE: readonly UseName[] = ['stat', 'read', 'modify', 'setProperty', 'trash', 'open', 'show'];
 
 const READS_AND_WRITES = [
   'read',
@@ -350,7 +351,7 @@ describe('createObsidianVault: a stored name that leads to the same place', () =
   it('open works', async () => {
     const { controls, vault } = cafeSetUp(true);
     await vault.open(path, null);
-    expect(readsAndWrites(controls.calls())).toStrictEqual([call('openFile', path, 'null')]);
+    expect(readsAndWrites(controls.calls())).toStrictEqual([call('openFile', path, '{"active":false}')]);
   });
 
   it('create works', async () => {
@@ -444,15 +445,15 @@ describe('createObsidianVault: open', () => {
     expect(controls.calls()).toStrictEqual([
       call('getFullPath', 'Notes/a.md'),
       call('getAbstractFileByPath', 'Notes/a.md'),
-      call('getLeaf', null, 'false'),
-      call('openFile', 'Notes/a.md', '{"eState":{"subpath":"#State"}}'),
+      call('getLeaf', null, '"tab"'),
+      call('openFile', 'Notes/a.md', '{"active":false,"eState":{"subpath":"#State"}}'),
     ]);
   });
 
-  it('opens an existing note with no state when no heading is given', async () => {
+  it('opens an existing note with no place in it when no heading is given', async () => {
     const { controls, vault } = setUp();
     await vault.open('Notes/a.md', null);
-    expect(readsAndWrites(controls.calls())).toStrictEqual([call('openFile', 'Notes/a.md', 'null')]);
+    expect(readsAndWrites(controls.calls())).toStrictEqual([call('openFile', 'Notes/a.md', '{"active":false}')]);
   });
 
   it('rejects on a missing path, and nothing was created: no create function and no link-opening function was called', async () => {
@@ -465,6 +466,80 @@ describe('createObsidianVault: open', () => {
   it('rejects on a folder', async () => {
     const { vault } = setUp();
     await expectThrows('open', vault, 'Notes', 'noNote');
+  });
+});
+
+describe('createObsidianVault: the one tab Gatehouse opens notes in', () => {
+  const PERSONS_TAB = { path: 'Notes/mine.md', active: true };
+
+  const working = (): SetUp => {
+    const set = setUp();
+    set.controls.addNote('Notes/mine.md', 'mine\n');
+    set.controls.showInView('Notes/mine.md', null);
+    set.controls.activateTab('Notes/mine.md');
+    return set;
+  };
+
+  it('open leaves the active tab active and showing what it showed', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', null);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/a.md', active: false }]);
+  });
+
+  it('open at a heading leaves the active tab active', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', 'State');
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/a.md', active: false }]);
+  });
+
+  it('two opens use one tab', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', null);
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/b.md', active: false }]);
+  });
+
+  it('ten opens at once leave one tab', async () => {
+    const { controls, vault } = working();
+    await Promise.all(Array.from({ length: 10 }, (_, index) => vault.open(index % 2 === 0 ? 'Notes/a.md' : 'Notes/b.md', null)));
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/b.md', active: false }]);
+  });
+
+  it('a tab the person closed is replaced by one new tab', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', null);
+    controls.closeTab('Notes/a.md');
+    await vault.open('Notes/a.md', null);
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/b.md', active: false }]);
+  });
+
+  it('open does not take a tab of the person that shows the same note', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/mine.md', null);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/mine.md', active: false }]);
+  });
+
+  it('show makes the tab active, brings it to the front and leaves the tab of the person as it was', async () => {
+    const { controls, vault } = working();
+    await vault.show('Notes/a.md');
+    expect(controls.tabs()).toStrictEqual([{ ...PERSONS_TAB, active: false }, { path: 'Notes/a.md', active: true }]);
+    expect(controls.calls().slice(-2)).toStrictEqual([call('openFile', 'Notes/a.md', '{"active":true}'), call('revealLeaf', null, 'markdown')]);
+  });
+
+  it('show uses the tab that open made', async () => {
+    const { controls, vault } = working();
+    await vault.open('Notes/a.md', null);
+    await vault.show('Notes/b.md');
+    expect(controls.tabs()).toStrictEqual([{ ...PERSONS_TAB, active: false }, { path: 'Notes/b.md', active: true }]);
+  });
+
+  it.each(['open', 'show'] as const)('%s of a missing note makes no note and no tab', async (use) => {
+    const { controls, vault } = working();
+    const before = controls.paths();
+    await expectThrows(use, vault, 'Notes/none.md', 'noNote');
+    expect(controls.paths()).toStrictEqual(before);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB]);
   });
 });
 

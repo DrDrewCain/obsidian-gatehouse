@@ -231,6 +231,21 @@ describe('the live panel', () => {
     expect(drawn(world, 'gatehouse-undo')).toEqual([]);
   });
 
+  it('leaves the tab of the person alone when a client opens a note, and comes to the front at a click of the person', async () => {
+    const world = await loadAndReady('read');
+    world.controls.addNote('Notes/mine.md', 'mine');
+    world.controls.showInView('Notes/mine.md', null);
+    world.controls.activateTab('Notes/mine.md');
+    const noteTabs = () => world.controls.tabs().filter(({ path }) => path !== null);
+    await running(world);
+    await clientOf(world).call('notes.open', { path: 'Notes/a.md' });
+    expect(noteTabs()).toEqual([{ path: 'Notes/mine.md', active: true }, { path: 'Notes/a.md', active: false }]);
+    await runCommand(world, 'Show activity');
+    drawn(world, 'gatehouse-path');
+    panelOf(world).all('gatehouse-path')[0]?.click();
+    await vi.waitFor(() => expect(noteTabs()).toEqual([{ path: 'Notes/mine.md', active: false }, { path: 'Notes/a.md', active: true }]));
+  });
+
   it('opens the note of a line, and says so when the note has gone', async () => {
     const world = await loadAndReady('edit');
     await running(world);
