@@ -1,0 +1,161 @@
+import { FileSystemAdapter, MarkdownView, TFile, TFolder, normalizePath } from 'obsidian';
+import type { App, TAbstractFile } from 'obsidian';
+import { READ_EXTENSIONS } from '../core/pathPolicy';
+import type { ModifyOutcome, NoteStat, RealPathPort, VaultPort } from '../core/ports';
+import { isRecord } from '../core/validate';
+import type { BridgeError, PropertyValue } from '../shared/protocol';
+import { ok } from '../shared/result';
+import type { Result } from '../shared/result';
+
+const FILE_SCHEME = 'file:';
+
+const FILE_SCHEME_PATH = 'A path that begins with file: is never handed to the app.';
+const REWRITTEN_PATH = 'A path that the app would rewrite is never handed to the app.';
+const OTHER_FILE = 'The app found a file under another path than the one asked for.';
+const OTHER_PLACE = 'The app would act on another place than the path names.';
+const NO_NOTE = 'No note is at the path.';
+const ALREADY_THERE = 'Something is already at the path.';
+const FILE_IN_THE_WAY = 'A file is where a folder would be made.';
+const NOT_REMOVED = 'The app did not remove the note.';
+const NOT_CHANGED = 'The app did not change the note.';
+const NOT_ON_DISK = 'The vault is not kept on a local disk.';
+const NO_PROPERTIES = 'The properties of the note are not an object.';
+
+type Place = { readonly path: string; readonly found: TAbstractFile | null };
+
+const isPresent = (segment: string): boolean => segment !== '';
+
+const joined = (segments: readonly string[]): string => `/${segments.filter(isPresent).join('/')}`;
+
+const realPlace = (fs: RealPathPort, fullPath: string): string | undefined => {
+  const segments = fullPath.split('/').filter(isPresent);
+  for (let kept = segments.length; kept > 0; kept -= 1) {
+    const location = fs.locate(joined(segments.slice(0, kept)));
+    if (location.kind === 'unresolved') return undefined;
+    if (location.kind === 'real') return joined([...location.path.split('/'), ...segments.slice(kept)]);
+  }
+  return undefined;
+};
+
+const foldersAbove = (path: string): readonly string[] => {
+  const segments = path.split('/');
+  return segments.slice(1).map((_segment, index) => segments.slice(0, index + 1).join('/'));
+};
+
+const isNote = (file: TFile): boolean => READ_EXTENSIONS.includes(file.extension.toLowerCase());
+
+const statOf = (file: TFile): NoteStat => ({ path: file.path, size: file.stat.size, mtime: file.stat.mtime });
+
+const isMissingFolder = (place: Place): boolean => {
+  if (place.found === null) return true;
+  if (place.found instanceof TFolder) return false;
+  throw new Error(FILE_IN_THE_WAY);
+};
+
+const setProperty = (frontmatter: unknown, key: string, value: PropertyValue): void => {
+  if (!isRecord(frontmatter)) throw new Error(NO_PROPERTIES);
+  if (value === null) {
+    delete frontmatter[key];
+    return;
+  }
+  frontmatter[key] = typeof value === 'object' ? [...value] : value;
+};
+
+export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
+  const diskAdapter = (): FileSystemAdapter => {
+    const { adapter } = app.vault;
+    if (adapter instanceof FileSystemAdapter) return adapter;
+    throw new Error(NOT_ON_DISK);
+  };
+
+  const leadsToNamedPlace = (path: string): boolean => {
+    const adapter = diskAdapter();
+    const appPath = adapter.getFullPath(path);
+    const namedPath = `${adapter.getBasePath()}/${path}`;
+    if (appPath === namedPath) return true;
+    const appPlace = realPlace(fs, appPath);
+    return appPlace !== undefined && appPlace === realPlace(fs, namedPath);
+  };
+
+  const reach = (path: string): Place => {
+    if (path.startsWith(FILE_SCHEME)) throw new Error(FILE_SCHEME_PATH);
+    if (normalizePath(path) !== path) throw new Error(REWRITTEN_PATH);
+    if (!leadsToNamedPlace(path)) throw new Error(OTHER_PLACE);
+    const found = app.vault.getAbstractFileByPath(path);
+    if (found !== null && found.path !== path) throw new Error(OTHER_FILE);
+    return { path, found };
+  };
+
+  const noteAt = (path: string): TFile => {
+    const { found } = reach(path);
+    if (found instanceof TFile) return found;
+    throw new Error(NO_NOTE);
+  };
+
+  const viewsShowing = (file: TFile): readonly MarkdownView[] => {
+    const views: MarkdownView[] = [];
+    app.workspace.iterateAllLeaves((leaf) => {
+      if (leaf.view instanceof MarkdownView && leaf.view.file?.path === file.path) views.push(leaf.view);
+    });
+    return views;
+  };
+
+  const saveViewsShowing = async (file: TFile): Promise<void> => {
+    await Promise.all(viewsShowing(file).map((view) => view.save()));
+  };
+
+  const makeFolders = async (folders: readonly Place[]): Promise<void> => {
+    for (const folder of folders) await app.vault.createFolder(folder.path);
+  };
+
+  return {
+    name: app.vault.getName(),
+    listNotes: () => app.vault.getFiles().filter(isNote).map(statOf),
+    stat: (path) => {
+      const { found } = reach(path);
+      return found instanceof TFile ? statOf(found) : null;
+    },
+    exists: (path) => reach(path).found !== null,
+    read: async (path) => app.vault.read(noteAt(path)),
+    create: async (path, content) => {
+      const target = reach(path);
+      if (target.found !== null) throw new Error(ALREADY_THERE);
+      const missing = foldersAbove(path).map(reach).filter(isMissingFolder);
+      await makeFolders(missing);
+      await app.vault.create(target.path, content);
+    },
+    modify: async (path, change) => {
+      const file = noteAt(path);
+      await saveViewsShowing(file);
+      const outcomes: Result<ModifyOutcome, BridgeError>[] = [];
+      await app.vault.process(file, (current) => {
+        const changed = change(current);
+        outcomes.push(changed.ok ? ok({ before: current, after: changed.value }) : changed);
+        return changed.ok ? changed.value : current;
+      });
+      const outcome = outcomes.at(-1);
+      if (outcome === undefined) throw new Error(NOT_CHANGED);
+      return outcome;
+    },
+    setProperty: async (path, key, value) => {
+      const file = noteAt(path);
+      await saveViewsShowing(file);
+      const before = await app.vault.read(file);
+      await app.fileManager.processFrontMatter(file, (frontmatter: unknown) => setProperty(frontmatter, key, value));
+      return { before, after: await app.vault.read(file) };
+    },
+    trash: async (path) => {
+      const removed = await app.fileManager.trashFile(noteAt(path));
+      if (!removed) throw new Error(NOT_REMOVED);
+    },
+    open: async (path, heading) => {
+      const file = noteAt(path);
+      const leaf = app.workspace.getLeaf(false);
+      if (heading === null) {
+        await leaf.openFile(file);
+        return;
+      }
+      await leaf.openFile(file, { eState: { subpath: `#${heading}` } });
+    },
+  };
+};

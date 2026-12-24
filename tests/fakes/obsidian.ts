@@ -1,0 +1,494 @@
+export type Call = { readonly method: string; readonly path: string | null; readonly detail: string | null };
+
+export type AppControls = {
+  readonly addNote: (path: string, content: string, mtime?: number) => void;
+  readonly addFolder: (path: string) => void;
+  readonly setBasePath: (basePath: string) => void;
+  readonly storeAs: (vaultPath: string, fullPath: string) => void;
+  readonly answerLookup: (asked: string, answeredPath: string) => void;
+  readonly showInView: (path: string, typed: string | null) => void;
+  readonly failProcess: (error: Error) => void;
+  readonly answerTrash: (removed: boolean) => void;
+  readonly useAdapterOtherThanDisk: () => void;
+  readonly content: (path: string) => string | undefined;
+  readonly paths: () => readonly string[];
+  readonly calls: () => readonly Call[];
+};
+
+type FileStats = { ctime: number; mtime: number; size: number };
+
+type Store = {
+  readonly calls: Call[];
+  readonly entries: Map<string, TFile | TFolder>;
+  readonly contents: Map<string, string>;
+  readonly storedNames: Map<string, string>;
+  readonly lookupAnswers: Map<string, string>;
+  readonly leaves: WorkspaceLeaf[];
+  basePath: string;
+  processFailure: Error | null;
+  trashRemoves: boolean;
+  clock: number;
+};
+
+const ROOT_PATH = '/';
+const DEFAULT_BASE_PATH = '/vault';
+const VAULT_NAME = 'Stand-in vault';
+const FRONT_MATTER_FENCE = '---\n';
+const FRONT_MATTER_END = '\n---\n';
+const KEY_SEPARATOR = ': ';
+
+const registry = new WeakMap<object, AppControls>();
+
+const record = (store: Store, method: string, path: string | null, detail: string | null = null): void => {
+  store.calls.push({ method, path, detail });
+};
+
+const byteLength = (text: string): number => Buffer.byteLength(text, 'utf8');
+
+export const normalizePath = (path: string): string =>
+  path
+    .replace(/[\\/]+/gu, '/')
+    .replace(/^\/|\/$/gu, '')
+    .replace(/[\u00a0\u202f]/gu, ' ')
+    .normalize('NFC');
+
+const parentPathOf = (path: string): string => {
+  const cut = path.lastIndexOf('/');
+  return cut === -1 ? ROOT_PATH : path.slice(0, cut);
+};
+
+const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+
+const extensionOf = (name: string): string => {
+  const dot = name.lastIndexOf('.');
+  return dot <= 0 ? '' : name.slice(dot + 1);
+};
+
+export class TAbstractFile {
+  vault: Vault;
+  path: string;
+  name: string;
+  parent: TFolder | null = null;
+
+  constructor(vault: Vault, path: string) {
+    this.vault = vault;
+    this.path = path;
+    this.name = path === ROOT_PATH ? '' : nameOf(path);
+  }
+}
+
+export class TFile extends TAbstractFile {
+  stat: FileStats = { ctime: 0, mtime: 0, size: 0 };
+  basename: string;
+  extension: string;
+
+  constructor(vault: Vault, path: string) {
+    super(vault, path);
+    this.extension = extensionOf(this.name);
+    this.basename = this.extension === '' ? this.name : this.name.slice(0, -this.extension.length - 1);
+  }
+}
+
+export class TFolder extends TAbstractFile {
+  children: TAbstractFile[] = [];
+
+  isRoot(): boolean {
+    return this.path === ROOT_PATH;
+  }
+}
+
+const folderAt = (store: Store, path: string): TFolder | undefined => {
+  const entry = store.entries.get(path);
+  return entry instanceof TFolder ? entry : undefined;
+};
+
+const attach = (store: Store, entry: TFile | TFolder): void => {
+  const parent = folderAt(store, parentPathOf(entry.path));
+  if (parent === undefined) throw new Error('Folder does not exist.');
+  entry.parent = parent;
+  parent.children.push(entry);
+  store.entries.set(entry.path, entry);
+};
+
+const detach = (store: Store, entry: TAbstractFile): void => {
+  store.entries.delete(entry.path);
+  store.contents.delete(entry.path);
+  if (entry.parent !== null) entry.parent.children = entry.parent.children.filter((child) => child !== entry);
+};
+
+const writeContent = (store: Store, file: TFile, content: string): void => {
+  store.clock += 1;
+  store.contents.set(file.path, content);
+  file.stat = { ctime: file.stat.ctime, mtime: store.clock, size: byteLength(content) };
+};
+
+const heldFile = (store: Store, file: TFile): TFile => {
+  if (store.entries.get(file.path) !== file) throw new Error('File not found.');
+  return file;
+};
+
+const filesOf = (store: Store): TFile[] => [...store.entries.values()].filter((entry) => entry instanceof TFile);
+
+const contentOf = (store: Store, file: TFile): string => store.contents.get(heldFile(store, file).path) ?? '';
+
+export class FileSystemAdapter {
+  readonly #store: Store;
+
+  constructor(store: Store) {
+    this.#store = store;
+  }
+
+  getName(): string {
+    return VAULT_NAME;
+  }
+
+  getBasePath(): string {
+    return this.#store.basePath;
+  }
+
+  getFullPath(normalizedPath: string): string {
+    record(this.#store, 'getFullPath', normalizedPath);
+    return this.#store.storedNames.get(normalizedPath) ?? `${this.#store.basePath}/${normalizedPath}`;
+  }
+}
+
+class OtherAdapter {
+  getName(): string {
+    return VAULT_NAME;
+  }
+}
+
+export class Vault {
+  adapter: FileSystemAdapter | OtherAdapter;
+  configDir = '.obsidian';
+  readonly #store: Store;
+
+  constructor(store: Store) {
+    this.#store = store;
+    this.adapter = new FileSystemAdapter(store);
+  }
+
+  getName(): string {
+    return VAULT_NAME;
+  }
+
+  getRoot(): TFolder {
+    const root = folderAt(this.#store, ROOT_PATH);
+    if (root === undefined) throw new Error('The stand-in has no root folder.');
+    return root;
+  }
+
+  getAbstractFileByPath(path: string): TAbstractFile | null {
+    record(this.#store, 'getAbstractFileByPath', path);
+    return this.#store.entries.get(this.#store.lookupAnswers.get(path) ?? path) ?? null;
+  }
+
+  getFileByPath(path: string): TFile | null {
+    record(this.#store, 'getFileByPath', path);
+    const entry = this.#store.entries.get(this.#store.lookupAnswers.get(path) ?? path);
+    return entry instanceof TFile ? entry : null;
+  }
+
+  getFolderByPath(path: string): TFolder | null {
+    record(this.#store, 'getFolderByPath', path);
+    const entry = this.#store.entries.get(this.#store.lookupAnswers.get(path) ?? path);
+    return entry instanceof TFolder ? entry : null;
+  }
+
+  getFiles(): TFile[] {
+    record(this.#store, 'getFiles', null);
+    return filesOf(this.#store);
+  }
+
+  getMarkdownFiles(): TFile[] {
+    record(this.#store, 'getMarkdownFiles', null);
+    return filesOf(this.#store).filter((file) => file.extension === 'md');
+  }
+
+  async create(path: string, data: string): Promise<TFile> {
+    record(this.#store, 'create', path);
+    const normalized = normalizePath(path);
+    if (this.#store.entries.has(normalized)) throw new Error('File already exists.');
+    const file = new TFile(this, normalized);
+    attach(this.#store, file);
+    writeContent(this.#store, file, data);
+    file.stat = { ...file.stat, ctime: file.stat.mtime };
+    return file;
+  }
+
+  async createFolder(path: string): Promise<TFolder> {
+    record(this.#store, 'createFolder', path);
+    const normalized = normalizePath(path);
+    if (this.#store.entries.has(normalized)) throw new Error('Folder already exists.');
+    const folder = new TFolder(this, normalized);
+    attach(this.#store, folder);
+    return folder;
+  }
+
+  async read(file: TFile): Promise<string> {
+    record(this.#store, 'read', file.path);
+    return contentOf(this.#store, file);
+  }
+
+  async cachedRead(file: TFile): Promise<string> {
+    record(this.#store, 'cachedRead', file.path);
+    return contentOf(this.#store, file);
+  }
+
+  async modify(file: TFile, data: string): Promise<void> {
+    record(this.#store, 'modify', file.path);
+    writeContent(this.#store, heldFile(this.#store, file), data);
+  }
+
+  async append(file: TFile, data: string): Promise<void> {
+    record(this.#store, 'append', file.path);
+    writeContent(this.#store, file, `${contentOf(this.#store, file)}${data}`);
+  }
+
+  async process(file: TFile, fn: (data: string) => string): Promise<string> {
+    record(this.#store, 'process', file.path);
+    const next = fn(contentOf(this.#store, file));
+    const failure = this.#store.processFailure;
+    if (failure !== null) throw failure;
+    writeContent(this.#store, file, next);
+    return next;
+  }
+
+  async delete(file: TAbstractFile): Promise<void> {
+    record(this.#store, 'delete', file.path);
+    detach(this.#store, file);
+  }
+
+  async trash(file: TAbstractFile, system: boolean): Promise<void> {
+    record(this.#store, 'trash', file.path, String(system));
+    detach(this.#store, file);
+  }
+
+  async rename(file: TAbstractFile, newPath: string): Promise<void> {
+    record(this.#store, 'rename', file.path, newPath);
+    throw new Error('The stand-in does not rename.');
+  }
+}
+
+const parseValue = (text: string): unknown => {
+  const value: unknown = JSON.parse(text);
+  return value;
+};
+
+const splitFrontMatter = (content: string): { readonly properties: Record<string, unknown>; readonly body: string } => {
+  const end = content.startsWith(FRONT_MATTER_FENCE) ? content.indexOf(FRONT_MATTER_END, FRONT_MATTER_FENCE.length - 1) : -1;
+  if (end === -1) return { properties: {}, body: content };
+  const block = content.slice(FRONT_MATTER_FENCE.length, Math.max(end, FRONT_MATTER_FENCE.length));
+  const lines = block === '' ? [] : block.split('\n');
+  const entries = lines.map((line): readonly [string, unknown] => {
+    const cut = line.indexOf(KEY_SEPARATOR);
+    if (cut === -1) throw new Error('The front matter cannot be parsed.');
+    return [line.slice(0, cut), parseValue(line.slice(cut + KEY_SEPARATOR.length))];
+  });
+  return { properties: Object.fromEntries(entries), body: content.slice(end + FRONT_MATTER_END.length) };
+};
+
+const joinFrontMatter = (properties: Record<string, unknown>, body: string): string => {
+  const lines = Object.entries(properties).map(([key, value]) => `${key}${KEY_SEPARATOR}${JSON.stringify(value)}\n`);
+  return lines.length === 0 ? body : `${FRONT_MATTER_FENCE}${lines.join('')}---\n${body}`;
+};
+
+export class FileManager {
+  readonly #store: Store;
+  readonly #vault: Vault;
+
+  constructor(store: Store, vault: Vault) {
+    this.#store = store;
+    this.#vault = vault;
+  }
+
+  async processFrontMatter(file: TFile, fn: (frontmatter: unknown) => void): Promise<void> {
+    record(this.#store, 'processFrontMatter', file.path);
+    const { properties, body } = splitFrontMatter(contentOf(this.#store, file));
+    fn(properties);
+    writeContent(this.#store, file, joinFrontMatter(properties, body));
+  }
+
+  async trashFile(file: TAbstractFile): Promise<boolean> {
+    record(this.#store, 'trashFile', file.path);
+    if (!this.#store.trashRemoves) return false;
+    detach(this.#store, file);
+    return true;
+  }
+
+  async createNewNote(): Promise<TFile> {
+    record(this.#store, 'createNewNote', null);
+    return this.#vault.create('Untitled.md', '');
+  }
+}
+
+class EmptyView {
+  getViewType(): string {
+    return 'empty';
+  }
+}
+
+export class MarkdownView {
+  leaf: WorkspaceLeaf;
+  file: TFile | null = null;
+  typed: string | null = null;
+
+  constructor(leaf: WorkspaceLeaf) {
+    this.leaf = leaf;
+  }
+
+  getViewType(): string {
+    return 'markdown';
+  }
+
+  async save(): Promise<void> {
+    const { file, typed } = this;
+    const store = storeOfLeaf(this.leaf);
+    record(store, 'save', file === null ? null : file.path);
+    if (file === null || typed === null) return;
+    writeContent(store, heldFile(store, file), typed);
+    this.typed = null;
+  }
+}
+
+const leafStores = new WeakMap<WorkspaceLeaf, Store>();
+
+const storeOfLeaf = (leaf: WorkspaceLeaf): Store => {
+  const store = leafStores.get(leaf);
+  if (store === undefined) throw new Error('The stand-in did not build this leaf.');
+  return store;
+};
+
+export class WorkspaceLeaf {
+  view: MarkdownView | EmptyView = new EmptyView();
+
+  constructor(store: Store) {
+    leafStores.set(this, store);
+  }
+
+  async openFile(file: TFile, openState?: Record<string, unknown>): Promise<void> {
+    const store = storeOfLeaf(this);
+    record(store, 'openFile', file.path, JSON.stringify(openState ?? null));
+    const view = new MarkdownView(this);
+    view.file = heldFile(store, file);
+    this.view = view;
+  }
+}
+
+export class Workspace {
+  readonly #store: Store;
+  readonly #vault: Vault;
+
+  constructor(store: Store, vault: Vault) {
+    this.#store = store;
+    this.#vault = vault;
+  }
+
+  getLeaf(newLeaf?: boolean | 'tab' | 'split' | 'window'): WorkspaceLeaf {
+    record(this.#store, 'getLeaf', null, JSON.stringify(newLeaf ?? null));
+    const leaf = new WorkspaceLeaf(this.#store);
+    this.#store.leaves.push(leaf);
+    return leaf;
+  }
+
+  iterateAllLeaves(callback: (leaf: WorkspaceLeaf) => unknown): void {
+    for (const leaf of [...this.#store.leaves]) callback(leaf);
+  }
+
+  getLeavesOfType(viewType: string): WorkspaceLeaf[] {
+    return this.#store.leaves.filter((leaf) => leaf.view.getViewType() === viewType);
+  }
+
+  async openLinkText(linktext: string, sourcePath: string): Promise<void> {
+    record(this.#store, 'openLinkText', linktext, sourcePath);
+    const found = this.#store.entries.get(linktext);
+    const file = found instanceof TFile ? found : await this.#vault.create(linktext, '');
+    await this.getLeaf(false).openFile(file);
+  }
+}
+
+const createStore = (): Store => ({
+  calls: [],
+  entries: new Map(),
+  contents: new Map(),
+  storedNames: new Map(),
+  lookupAnswers: new Map(),
+  leaves: [],
+  basePath: DEFAULT_BASE_PATH,
+  processFailure: null,
+  trashRemoves: true,
+  clock: 0,
+});
+
+const addFolderPath = (store: Store, vault: Vault, path: string): void => {
+  if (store.entries.has(path)) return;
+  if (path.includes('/')) addFolderPath(store, vault, parentPathOf(path));
+  attach(store, new TFolder(vault, path));
+};
+
+const addNotePath = (store: Store, vault: Vault, path: string, content: string, mtime: number): void => {
+  if (path.includes('/')) addFolderPath(store, vault, parentPathOf(path));
+  const file = new TFile(vault, path);
+  attach(store, file);
+  store.contents.set(path, content);
+  file.stat = { ctime: mtime, mtime, size: byteLength(content) };
+};
+
+const showPath = (store: Store, path: string, typed: string | null): void => {
+  const file = store.entries.get(path);
+  if (!(file instanceof TFile)) throw new Error('The stand-in has no file at that path.');
+  const leaf = new WorkspaceLeaf(store);
+  const view = new MarkdownView(leaf);
+  view.file = file;
+  view.typed = typed;
+  leaf.view = view;
+  store.leaves.push(leaf);
+};
+
+const controlsFor = (store: Store, vault: Vault): AppControls => ({
+  addNote: (path, content, mtime = 1) => addNotePath(store, vault, path, content, mtime),
+  addFolder: (path) => addFolderPath(store, vault, path),
+  setBasePath: (basePath) => {
+    store.basePath = basePath;
+  },
+  storeAs: (vaultPath, fullPath) => {
+    store.storedNames.set(vaultPath, fullPath);
+  },
+  answerLookup: (asked, answeredPath) => {
+    store.lookupAnswers.set(asked, answeredPath);
+  },
+  showInView: (path, typed) => showPath(store, path, typed),
+  failProcess: (error) => {
+    store.processFailure = error;
+  },
+  answerTrash: (removed) => {
+    store.trashRemoves = removed;
+  },
+  useAdapterOtherThanDisk: () => {
+    vault.adapter = new OtherAdapter();
+  },
+  content: (path) => store.contents.get(path),
+  paths: () => [...store.entries.keys()].filter((path) => path !== ROOT_PATH).sort(),
+  calls: () => [...store.calls],
+});
+
+export class App {
+  vault: Vault;
+  workspace: Workspace;
+  fileManager: FileManager;
+
+  constructor() {
+    const store = createStore();
+    this.vault = new Vault(store);
+    store.entries.set(ROOT_PATH, new TFolder(this.vault, ROOT_PATH));
+    this.workspace = new Workspace(store, this.vault);
+    this.fileManager = new FileManager(store, this.vault);
+    registry.set(this, controlsFor(store, this.vault));
+  }
+}
+
+export const controlsOf = (app: object): AppControls => {
+  const controls = registry.get(app);
+  if (controls === undefined) throw new Error('The stand-in did not build this object.');
+  return controls;
+};
