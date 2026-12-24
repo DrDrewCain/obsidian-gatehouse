@@ -15,13 +15,15 @@ const WAKING_STEPS = 70;
 const START_RADIUS = 0.6;
 
 const TRAP = 0.02;
-const CHARGE = 0.24 * TRAP * SPACING * SPACING * SPACING;
+const USUAL_SCALE = 95;
+const CHARGE = 0.62 * TRAP * SPACING * SPACING * SPACING;
 const SOFTENING = SPACING * SPACING * 0.12;
+const HEARING = 1 / (SPACING * SPACING * 20);
 const FRICTION = 0.72;
-const LESSON_MASS = 3;
+const LESSON_MASS = 5;
 const CANOPY_PULL = 0.08;
-const LESSON_TRAP = 0.4;
-const NOTE_FLATNESS = 1.35;
+const LESSON_TRAP = 0.25;
+const NOTE_FLATNESS = 1.15;
 
 const OPENING_ANGLE = 1.15;
 const LEAF_SIZE = 6;
@@ -82,7 +84,7 @@ const lobesOf = (graph: BrainGraph, reach: number): ReadonlyMap<string, Lobe> =>
     const along = 1 - (2 * (place + 0.5)) / sizes.size;
     const around = Math.sqrt(Math.max(0, 1 - along * along));
     const away = reach * Math.sqrt(1 - size / notes);
-    lobes.set(group, { x: turnX * around * away * 0.95, y: turnY * around * away * 0.62, z: along * away * 1.2 });
+    lobes.set(group, { x: turnX * around * away * 0.95, y: turnY * around * away * 0.5, z: along * away * 1.3 });
     const nextX = turnX * GOLDEN_COS - turnY * GOLDEN_SIN;
     turnY = turnX * GOLDEN_SIN + turnY * GOLDEN_COS;
     turnX = nextX;
@@ -231,7 +233,7 @@ const createOctree = (positions: Float64Array, mass: Float64Array): Octree => {
           const nearY = y - (positions[other * 3 + 1] ?? 0);
           const nearZ = z - (positions[other * 3 + 2] ?? 0);
           const square = nearX * nearX + nearY * nearY + nearZ * nearZ + SOFTENING;
-          const share = (mass[other] ?? 0) / (square * Math.sqrt(square));
+          const share = (mass[other] ?? 0) / (square * Math.sqrt(square) * (1 + square * HEARING));
           const nudge = nearX === 0 && nearY === 0 && nearZ === 0 ? (body < other ? -1 : 1) : 0;
           pushX += (nearX + nudge) * share;
           pushY += nearY * share;
@@ -241,7 +243,7 @@ const createOctree = (positions: Float64Array, mass: Float64Array): Octree => {
         cell = skip[cell] ?? cells;
       } else if (leaf || size * size < OPENING_ANGLE * OPENING_ANGLE * apart) {
         const square = apart + SOFTENING;
-        const share = (weight[cell] ?? 0) / (square * Math.sqrt(square));
+        const share = (weight[cell] ?? 0) / (square * Math.sqrt(square) * (1 + square * HEARING));
         pushX += awayX * share;
         pushY += awayY * share;
         pushZ += awayZ * share;
@@ -271,8 +273,9 @@ export const createLayout = (graph: BrainGraph): Layout => {
   const isLesson = new Uint8Array(count);
   const storey = new Float64Array(count);
   const scale = SPACING * Math.sqrt(Math.sqrt(Math.max(1, count))) * Math.sqrt(Math.sqrt(Math.sqrt(Math.max(1, count))));
-  const lobes = lobesOf(graph, scale * 0.95);
-  const storeyHeight = scale * 0.34;
+  const spread = Math.min(1, (USUAL_SCALE * USUAL_SCALE) / (scale * scale));
+  const lobes = lobesOf(graph, scale * 0.41);
+  const storeyHeight = scale * 0.17;
   for (const [index, node] of graph.nodes.entries()) {
     const lobe = lobes.get(node.group);
     const lesson = node.kind === 'lesson';
@@ -319,7 +322,7 @@ export const createLayout = (graph: BrainGraph): Layout => {
   };
 
   const pullHome = (index: number, heat: number): void => {
-    const pull = TRAP * heat * (isLesson[index] === 1 ? LESSON_TRAP : 1);
+    const pull = TRAP * spread * heat * (isLesson[index] === 1 ? LESSON_TRAP : 1);
     velocity[index * 3] = (velocity[index * 3] ?? 0) + ((anchor[index * 3] ?? 0) - (positions[index * 3] ?? 0)) * pull;
     velocity[index * 3 + 1] =
       (velocity[index * 3 + 1] ?? 0) + ((anchor[index * 3 + 1] ?? 0) - (positions[index * 3 + 1] ?? 0)) * pull * NOTE_FLATNESS;
