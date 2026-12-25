@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAdoptedLessons } from '../../src/core/adoption';
 import { createDispatcher } from '../../src/core/dispatcher';
@@ -23,6 +24,7 @@ import type { FakeVault } from '../core/fakeVault';
 
 const LAUNCHER_PATH = 'dist/launcher.js';
 const WAIT_MS = 10000;
+const COPY_OUTPUT_SCRIPT = '"$0" "$@" | tee "$STDOUT_COPY"';
 const CONNECTIONS_SENTENCE = 'Too many connections are open.';
 const NOTE = '# A\n\nalpha\n';
 const TOOL_NAMES = [
@@ -54,9 +56,11 @@ type World = {
   readonly key: string;
   readonly vault: FakeVault;
   readonly state: { level: Level };
-  readonly observed: string[];
   readonly tokens: string[];
   readonly stderrs: (() => string)[];
+  readonly stdouts: string[];
+  launches: number;
+  connections: number;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -98,6 +102,12 @@ const signal = () => {
   return { notify, until };
 };
 
+const expectOnlyProtocolMessages = (stdout: string): void => {
+  const lines = stdout.split('\n');
+  expect(lines.pop()).toBe('');
+  for (const line of lines) expect(JSONRPCMessageSchema.safeParse(JSON.parse(line)).success, line).toBe(true);
+};
+
 let cleanups: (() => Promise<void> | void)[] = [];
 let world: World | undefined;
 
@@ -106,7 +116,10 @@ afterEach(async () => {
   const finished = world;
   world = undefined;
   if (finished === undefined) return;
-  const everything = [...finished.observed, ...finished.stderrs.map((read) => read())].join('\n');
+  expect(finished.stdouts).toHaveLength(finished.launches);
+  expect(finished.stdouts.filter((stdout) => stdout !== '').length).toBeGreaterThanOrEqual(finished.connections);
+  for (const stdout of finished.stdouts) expectOnlyProtocolMessages(stdout);
+  const everything = [...finished.stdouts, ...finished.stderrs.map((read) => read())].join('\n');
   expect(everything).not.toContain(finished.home);
   for (const token of finished.tokens) expect(everything).not.toContain(token);
 });
@@ -125,9 +138,11 @@ const makeWorld = (initial: Note = { 'a.md': NOTE, '.obsidian/app.json': '{}' })
     key: vaultKeyFor(vaultPath),
     vault: createFakeVault(initial, clock),
     state: { level: 'edit' },
-    observed: [],
     tokens: [],
     stderrs: [],
+    stdouts: [],
+    launches: 0,
+    connections: 0,
   };
   world = created;
   return created;
@@ -197,7 +212,17 @@ const textsOf = (result: unknown): readonly string[] => {
 };
 
 const launcherTransport = (made: World, args: readonly string[], env: Readonly<Record<string, string>>) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [LAUNCHER_PATH, ...args], env: { HOME: made.home, ...env }, stderr: 'pipe' });
+  made.launches += 1;
+  const copyPath = join(made.home, `stdout-${made.launches}`);
+  const transport = new StdioClientTransport({
+    command: '/bin/sh',
+    args: ['-c', COPY_OUTPUT_SCRIPT, process.execPath, LAUNCHER_PATH, ...args],
+    env: { HOME: made.home, STDOUT_COPY: copyPath, ...env },
+    stderr: 'pipe',
+  });
+  cleanups.push(() => {
+    made.stdouts.push(readFileSync(copyPath, 'utf8'));
+  });
   const written: string[] = [];
   const ended = signal();
   let isEnded = false;
@@ -218,9 +243,9 @@ const launch = async (made: World, args: readonly string[] = [], env: Readonly<R
   const client = new Client({ name, version: '1.0.0' });
   cleanups.push(() => client.close());
   await within(client.connect(transport), WAIT_MS, 'the launcher to connect');
+  made.connections += 1;
   const call = async (tool: string, toolArguments: Record<string, unknown>): Promise<Reply> => {
     const result = await within(client.callTool({ name: tool, arguments: toolArguments }), WAIT_MS, `the result of ${tool}`);
-    made.observed.push(JSON.stringify(result));
     return { isError: isRecord(result) && result['isError'] === true, texts: textsOf(result) };
   };
   return { call, client, stderr, stderrEnded };
