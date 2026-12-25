@@ -225,3 +225,17 @@ p.gatehouse-note {
   user-select: text;
   white-space: pre-wrap;
 }
+
+.gatehouse-brain-lost {
+  position: absolute;
+  inset: 50% var(--size-4-4) auto;
+  transform: translateY(-50%);
+  margin: 0;
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  background-color: #05070d;
+  color: #dfe5f2;
+  font-size: var(--font-ui-small);
+  text-align: center;
+  pointer-events: none;
+}

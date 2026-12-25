@@ -8,6 +8,7 @@ const TICK_MS = 16;
 const TICK_MAX_MS = 100;
 const NOTE_SHOWN_MS = 2600;
 const READOUT_MS = 500;
+const LOST_TEXT = 'The picture is gone for a moment. It comes back by itself. If it does not, close this tab and open it again.';
 
 const colourOf = (name: string): number => Math.max(0, [CLAUDE, CODEX].indexOf(name));
 
@@ -45,6 +46,12 @@ const start = (host: HTMLElement, notice: HTMLElement): void => {
       hideAt = performance.now() + NOTE_SHOWN_MS;
     },
     onFault: say,
+    onContextLost: (lost) => {
+      measuring = false;
+      hideAt = Number.POSITIVE_INFINITY;
+      if (lost) say(LOST_TEXT);
+      else notice.hidden = true;
+    },
   });
   let loop = 0;
   let beats: readonly Beat[] = sessionFor(vault, loop);

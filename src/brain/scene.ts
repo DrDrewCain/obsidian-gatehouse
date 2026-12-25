@@ -31,6 +31,7 @@ import type { AgentFrame, BrainFrame, FlareFrame, PulseFrame } from './activity'
 import { createCameraRig, FIELD_OF_VIEW, pickNearest } from './camera';
 import type { Point } from './camera';
 import type { Stage, StageChange } from './change';
+import { watchContext } from './contextWatch';
 import { approach, clampUnit, smooth } from './ease';
 import type { BrainGraph } from './graph';
 import type { Growth } from './growth';
@@ -54,6 +55,7 @@ export type SceneOptions = {
   readonly still: boolean;
   readonly onPick: (node: number) => void;
   readonly onFault: (message: string) => void;
+  readonly onContextLost: (lost: boolean) => void;
 };
 
 export type Drawing = {
@@ -245,7 +247,7 @@ const crowdingOf = (notes: number, links: number): { readonly rest: number; read
   link: Math.min(0.2, 0.2 * Math.sqrt(900 / Math.max(1, links))),
 });
 
-export const createScene = ({ canvas, stage, still: startStill, onPick, onFault }: SceneOptions): BrainScene => {
+export const createScene = ({ canvas, stage, still: startStill, onPick, onFault, onContextLost }: SceneOptions): BrainScene => {
   const hues = new Map<string, Color>();
   const learnHues = ({ groups }: BrainGraph): void => {
     for (const group of groups) {
@@ -781,6 +783,7 @@ export const createScene = ({ canvas, stage, still: startStill, onPick, onFault 
   canvas.addEventListener('pointercancel', pointerCancel, { signal });
   canvas.addEventListener('pointerleave', pointerLeave, { signal });
   canvas.addEventListener('wheel', wheel, { signal, passive: false });
+  watchContext(canvas, onContextLost, signal);
 
   const dispose = (): void => {
     listening.abort();

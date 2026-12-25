@@ -36,3 +36,12 @@ describe('what Gatehouse itself says in the adopt dialog', () => {
     expect(rule).not.toMatch(/overflow-y|max-height/u);
   });
 });
+
+describe('the line about lost graphics', () => {
+  it('is light on the dark stage and lets the pointer through', () => {
+    const rule = ruleOf('.gatehouse-brain-lost');
+    expect(rule).toContain('background-color: #05070d;');
+    expect(rule).toContain('color: #dfe5f2;');
+    expect(rule).toContain('pointer-events: none;');
+  });
+});
