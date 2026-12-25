@@ -505,3 +505,57 @@ describe('a brain that cannot be drawn', () => {
     expect([brainOf(world).disposed, world.controls.listeners()]).toEqual([1, 0]);
   });
 });
+
+describe('a brain whose graphics are lost', () => {
+  const LOST_TEXT = 'The picture is gone for a moment. It comes back by itself. If it does not, close this tab and open it again.';
+  const lines = (world: World): readonly string[] => world.content.all('gatehouse-brain-lost').map((element) => element.textContent);
+  const faults = (world: World): number => world.content.all('gatehouse-fault').length;
+
+  it('says so in the pane as plain text, once, and raises no notice', async () => {
+    const world = await openPane();
+    const { onContextLost } = brainOf(world).options;
+    onContextLost(true);
+    onContextLost(true);
+    expect(lines(world)).toEqual([LOST_TEXT]);
+    expect(world.content.all('gatehouse-brain-lost').map((element) => element.children.length)).toEqual([0]);
+    expect(world.notices).toEqual([]);
+  });
+
+  it('takes the line away when they are back, and raises no notice', async () => {
+    const world = await openPane();
+    const { onContextLost } = brainOf(world).options;
+    onContextLost(true);
+    onContextLost(false);
+    expect([lines(world), world.notices]).toEqual([[], []]);
+  });
+
+  it('leaves no line behind when the pane is closed, and adds none afterwards', async () => {
+    const world = await openPane();
+    const { onContextLost } = brainOf(world).options;
+    onContextLost(true);
+    expect(lines(world)).toEqual([LOST_TEXT]);
+    await world.pane.onClose();
+    expect(lines(world)).toEqual([]);
+    onContextLost(true);
+    expect(lines(world)).toEqual([]);
+  });
+
+  it.each([
+    { name: 'the fault comes first', raise: ({ options }: RecordedBrain) => (options.onFault('shader'), options.onContextLost(true)) },
+    { name: 'the loss comes first', raise: ({ options }: RecordedBrain) => (options.onContextLost(true), options.onFault('shader')) },
+  ])('shows both a fault and a loss when $name', async ({ raise }) => {
+    const world = await openPane();
+    raise(brainOf(world));
+    expect([faults(world), lines(world)]).toEqual([1, [LOST_TEXT]]);
+  });
+
+  it('takes the line away with the view when a graph cannot be taken', async () => {
+    const world = await openPane();
+    brainOf(world).options.onContextLost(true);
+    expect(lines(world)).toEqual([LOST_TEXT]);
+    world.standIn.failWith(null, new Error('broken'));
+    world.controls.addNote('c.md', '');
+    await passWindow(world);
+    expect([faults(world), lines(world)]).toEqual([1, []]);
+  });
+});

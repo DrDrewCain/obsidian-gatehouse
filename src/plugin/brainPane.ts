@@ -31,6 +31,7 @@ const ICON = 'brain';
 const REDRAW_MS = 500;
 const FAULT_TEXT = 'The brain could not be drawn.';
 const FAULT_NOTICE = `Gatehouse: ${FAULT_TEXT}`;
+const LOST_TEXT = 'The picture is gone for a moment. It comes back by itself. If it does not, close this tab and open it again.';
 
 const nonePending = (): Pending => ({ whole: false, saved: new Set(), renames: [] });
 
@@ -50,9 +51,20 @@ const createFaultBox = (content: HTMLElement, notify: (text: string) => void): (
   };
 };
 
+const createLostLine = (content: HTMLElement): ((lost: boolean) => void) => {
+  const line = content.ownerDocument.createElement('p');
+  line.className = 'gatehouse-brain-lost';
+  line.textContent = LOST_TEXT;
+  return (lost) => {
+    if (lost) content.append(line);
+    else line.remove();
+  };
+};
+
 const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) => {
   const win = content.ownerDocument.defaultView ?? window;
   const showFault = createFaultBox(content, deps.notify);
+  const showLost = createLostLine(content);
   const early: LiveEvent[] = [];
   let leaves: readonly (() => void)[] = [];
   let shown: Shown | null = null;
@@ -164,6 +176,9 @@ const startSession = (content: HTMLElement, deps: BrainPaneDeps): (() => void) =
       onOpen: (path) => void deps.open(path),
       onFault: (message) => {
         if (!over) showFault(message);
+      },
+      onContextLost: (lost) => {
+        if (!over) showLost(lost);
       },
     });
     shown = { view, index: createGraphIndex(input) };

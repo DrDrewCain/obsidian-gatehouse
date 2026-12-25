@@ -18,6 +18,7 @@ export type BrainViewOptions = {
   readonly shownName: (name: string) => string;
   readonly onOpen: (id: string) => void;
   readonly onFault: (message: string) => void;
+  readonly onContextLost: (lost: boolean) => void;
 };
 
 export type BrainView = {
@@ -36,7 +37,7 @@ const FADE_IN_SECONDS = 1.6;
 
 const titleOf = (id: string): string => id.slice(id.lastIndexOf('/') + 1).replace(/\.md$/u, '');
 
-export const createBrainView = ({ host, graph, colourOf, shownName, onOpen, onFault }: BrainViewOptions): BrainView => {
+export const createBrainView = ({ host, graph, colourOf, shownName, onOpen, onFault, onContextLost }: BrainViewOptions): BrainView => {
   const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const canvas = document.createElement('canvas');
   Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%' });
@@ -46,6 +47,7 @@ export const createBrainView = ({ host, graph, colourOf, shownName, onOpen, onFa
   host.append(canvas);
 
   const clock = (): number => performance.now();
+  let contextLost = false;
   let stage = openStage(graph);
   const meter = createFrameMeter();
   const layout = createLayout(graph);
@@ -60,6 +62,11 @@ export const createBrainView = ({ host, graph, colourOf, shownName, onOpen, onFa
       if (id !== undefined) onOpen(id);
     },
     onFault,
+    onContextLost: (lost) => {
+      contextLost = lost;
+      pauseOrResume();
+      onContextLost(lost);
+    },
   });
   const overlay = createOverlay(host, shownName);
   const listening = new AbortController();
@@ -118,12 +125,14 @@ export const createBrainView = ({ host, graph, colourOf, shownName, onOpen, onFa
     schedule();
   };
 
+  const inSight = (): boolean => onScreen && !contextLost && !document.hidden;
+
   const schedule = (): void => {
-    if (waiting === null && onScreen && !document.hidden) waiting = requestAnimationFrame(drawFrame);
+    if (waiting === null && inSight()) waiting = requestAnimationFrame(drawFrame);
   };
 
   const pauseOrResume = (): void => {
-    if (onScreen && !document.hidden) {
+    if (inSight()) {
       if (waiting === null) {
         last = clock();
         resumed = true;

@@ -88,9 +88,22 @@ const echo: Answer = (call) => Promise.resolve(handled(ok({ echo: call.method })
 const refusal = (code: ErrorCode, message: string): BridgeError => ({ code, message });
 
 let cleanups: (() => Promise<void> | void)[] = [];
+let seenMessages: string[] = [];
+let startedTokens: string[] = [];
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  const messages = seenMessages;
+  const tokens = [STUB_TOKEN, ...startedTokens];
+  seenMessages = [];
+  startedTokens = [];
+  for (const message of messages) {
+    for (const token of tokens) expect(message).not.toContain(token);
+    expect(message).not.toContain('/tmp');
+    expect(message).not.toContain('/private');
+    expect(message).not.toContain('.sock');
+    expect(message).not.toContain('.json');
+  }
 });
 
 const makeHome = (): string => {
@@ -155,6 +168,7 @@ type BridgeSetup = { readonly answer?: Answer; readonly limits?: Partial<ServerL
 
 const startBridge = async (world: World, setup: BridgeSetup = {}) => {
   const token = newToken();
+  startedTokens.push(token);
   const dispatcher = stubDispatcher(setup.answer ?? echo);
   const changed = signal();
   let joins = 0;
@@ -207,6 +221,7 @@ const failureOf = (result: CallResult): BridgeFailure => {
 const unavailableMessage = (result: CallResult): string => {
   const failure = failureOf(result);
   if (failure.kind !== 'unavailable') throw new Error(`expected unavailable, got a refusal ${failure.error.code}`);
+  seenMessages.push(failure.message);
   return failure.message;
 };
 
@@ -565,6 +580,29 @@ describe('createBridgeClient speaking to a running bridge', () => {
     expect(await settled(client.call('vault.info', {}))).toEqual({ ok: true, value: { echo: 'vault.info' } });
     expect(stub.hellos()).toHaveLength(2);
     expect(stub.connections()).toBe(2);
+  });
+
+  it('loses at most one call when the server destroys the connection between two calls, and connects again with a second hello', async () => {
+    const { world, stub } = await stubWorld();
+    const client = makeClient(world);
+    const read = (path: string): Promise<CallResult> => settled(client.call('notes.read', { path }));
+    const answered = { ok: true, value: { echo: 'notes.read' } };
+    expect(await read('first.md')).toEqual(answered);
+    stub.socketAt(0).destroy();
+    await stub.untilClosed(1);
+    let succeeded = 'second.md';
+    const second = await read(succeeded);
+    if (!second.ok) {
+      expect([BRIDGE_UNAVAILABLE_TEXT, BRIDGE_DROPPED_TEXT]).toContain(unavailableMessage(second));
+      succeeded = 'third.md';
+    }
+    expect(second.ok ? second : await read(succeeded)).toEqual(answered);
+    expect(stub.hellos()).toHaveLength(2);
+    expect(stub.connections()).toBe(2);
+    expect(stub.requests().map(({ connection, frame }) => [connection, frame.params])).toEqual([
+      [0, { path: 'first.md' }],
+      [1, { path: succeeded }],
+    ]);
   });
 
   it('answers unavailable with the text for a change that may have been made when the connection is destroyed under a held notes.append, and sends nothing again', async () => {
