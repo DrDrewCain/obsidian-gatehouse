@@ -88,9 +88,22 @@ const echo: Answer = (call) => Promise.resolve(handled(ok({ echo: call.method })
 const refusal = (code: ErrorCode, message: string): BridgeError => ({ code, message });
 
 let cleanups: (() => Promise<void> | void)[] = [];
+let seenMessages: string[] = [];
+let startedTokens: string[] = [];
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  const messages = seenMessages;
+  const tokens = [STUB_TOKEN, ...startedTokens];
+  seenMessages = [];
+  startedTokens = [];
+  for (const message of messages) {
+    for (const token of tokens) expect(message).not.toContain(token);
+    expect(message).not.toContain('/tmp');
+    expect(message).not.toContain('/private');
+    expect(message).not.toContain('.sock');
+    expect(message).not.toContain('.json');
+  }
 });
 
 const makeHome = (): string => {
@@ -155,6 +168,7 @@ type BridgeSetup = { readonly answer?: Answer; readonly limits?: Partial<ServerL
 
 const startBridge = async (world: World, setup: BridgeSetup = {}) => {
   const token = newToken();
+  startedTokens.push(token);
   const dispatcher = stubDispatcher(setup.answer ?? echo);
   const changed = signal();
   let joins = 0;
@@ -207,6 +221,7 @@ const failureOf = (result: CallResult): BridgeFailure => {
 const unavailableMessage = (result: CallResult): string => {
   const failure = failureOf(result);
   if (failure.kind !== 'unavailable') throw new Error(`expected unavailable, got a refusal ${failure.error.code}`);
+  seenMessages.push(failure.message);
   return failure.message;
 };
 
