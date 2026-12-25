@@ -582,6 +582,29 @@ describe('createBridgeClient speaking to a running bridge', () => {
     expect(stub.connections()).toBe(2);
   });
 
+  it('loses at most one call when the server destroys the connection between two calls, and connects again with a second hello', async () => {
+    const { world, stub } = await stubWorld();
+    const client = makeClient(world);
+    const read = (path: string): Promise<CallResult> => settled(client.call('notes.read', { path }));
+    const answered = { ok: true, value: { echo: 'notes.read' } };
+    expect(await read('first.md')).toEqual(answered);
+    stub.socketAt(0).destroy();
+    await stub.untilClosed(1);
+    let succeeded = 'second.md';
+    const second = await read(succeeded);
+    if (!second.ok) {
+      expect([BRIDGE_UNAVAILABLE_TEXT, BRIDGE_DROPPED_TEXT]).toContain(unavailableMessage(second));
+      succeeded = 'third.md';
+    }
+    expect(second.ok ? second : await read(succeeded)).toEqual(answered);
+    expect(stub.hellos()).toHaveLength(2);
+    expect(stub.connections()).toBe(2);
+    expect(stub.requests().map(({ connection, frame }) => [connection, frame.params])).toEqual([
+      [0, { path: 'first.md' }],
+      [1, { path: succeeded }],
+    ]);
+  });
+
   it('answers unavailable with the text for a change that may have been made when the connection is destroyed under a held notes.append, and sends nothing again', async () => {
     const world = makeWorld();
     const held = gate();
