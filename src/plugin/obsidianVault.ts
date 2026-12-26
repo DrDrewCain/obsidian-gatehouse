@@ -132,8 +132,8 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
 
   const isOurs = ({ tab, shows, opening }: KeptTab): boolean => allTabs().includes(tab) && (opening > 0 || fileIn(tab) === shows);
 
-  const makeTab = (kind: 'tab' | 'split' = 'tab'): KeptTab => {
-    kept = { tab: app.workspace.getLeaf(kind), shows: null, opening: 0 };
+  const makeTab = (): KeptTab => {
+    kept = { tab: app.workspace.getLeaf('tab'), shows: null, opening: 0 };
     return kept;
   };
 
@@ -154,10 +154,10 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
 
   const isPersonIn = (tab: WorkspaceLeaf): boolean => activeTab() === tab || app.workspace.getMostRecentLeaf() === tab;
 
-  const makeTabBehind = (kind: 'tab' | 'split' = 'tab'): KeptTab => {
+  const makeBehind = <T>(make: () => T): T => {
     const active = activeTab();
     const shown = app.workspace.getMostRecentLeaf();
-    const made = makeTab(kind);
+    const made = make();
     if (shown !== null) app.workspace.setActiveLeaf(shown, { focus: active === shown });
     if (active !== null && active !== shown) app.workspace.setActiveLeaf(active, { focus: true });
     return made;
@@ -165,24 +165,30 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
 
   const tabForAgent = (): KeptTab => {
     if (kept !== null && !isPersonIn(kept.tab) && isOurs(kept)) return kept;
-    return makeTabBehind();
+    return makeBehind(makeTab);
   };
 
   const placeAt = (heading: string | null): OpenViewState => (heading === null ? {} : { eState: { subpath: `#${heading}` } });
 
-  const exists = (): boolean => kept !== null && allTabs().includes(kept.tab);
+  let followed: WorkspaceLeaf | null = null;
+
+  const followTab = (): WorkspaceLeaf | null => (followed !== null && allTabs().includes(followed) ? followed : null);
 
   const follow: FollowTab = {
-    exists,
+    exists: () => followTab() !== null,
     make: () => {
-      if (kept === null || !isOurs(kept)) makeTabBehind('split');
+      if (followTab() === null) followed = makeBehind(() => app.workspace.getLeaf('split'));
     },
     show: async (path, heading) => {
-      if (kept === null || !exists() || isPersonIn(kept.tab)) return;
+      const tab = followTab();
+      if (tab === null || isPersonIn(tab)) return;
       const file = noteAt(path);
-      const own = isOurs(kept) ? kept : makeTabBehind('split');
-      if (heading === null && fileIn(own.tab) === file) return;
-      await openIn(own, file, { active: false, ...placeAt(heading) });
+      if (heading === null && fileIn(tab) === file) return;
+      try {
+        await tab.openFile(file, { active: false, ...placeAt(heading) });
+      } finally {
+        onShown();
+      }
     },
   };
 

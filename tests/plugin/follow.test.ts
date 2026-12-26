@@ -111,6 +111,12 @@ describe('what follow mode shows', () => {
     expect(world.shown).toEqual([['Notes/a.md', 'Method']]);
   });
 
+  it('is the note an agent opens itself, at its heading, like any other', () => {
+    const world = following();
+    world.follow.push(requestEvent({ method: 'notes.open', heading: 'Method' }));
+    expect(world.shown).toEqual([['Notes/a.md', 'Method']]);
+  });
+
   it('is the note of a result that made a change', () => {
     const world = following();
     world.follow.push(resultEvent({ method: 'notes.create', path: 'Notes/new.md', changeId: 'abcdefabcdef' }));
@@ -118,7 +124,6 @@ describe('what follow mode shows', () => {
   });
 
   it.each([
-    ['a request to open a note, which shows it itself', requestEvent({ method: 'notes.open' })],
     ['a listing of a folder', requestEvent({ method: 'notes.list', path: 'Notes' })],
     ['a search of a folder', requestEvent({ method: 'notes.search', path: 'Notes' })],
     ['a request without a path', requestEvent({ method: 'vault.info', path: null })],
@@ -144,13 +149,13 @@ describe('what follow mode shows', () => {
     expect(world.shown.map(([path]) => path)).toEqual(['Notes/a.md', 'Notes/d.md', 'Notes/e.md']);
   });
 
-  it('drops the waiting note when an agent opens one itself, which is later', async () => {
+  it('lets a note an agent opens wait like any other', async () => {
     const world = following();
     world.follow.push(requestEvent());
     world.follow.push(requestEvent({ path: 'Notes/b.md' }));
     world.follow.push(requestEvent({ method: 'notes.open', path: 'Notes/c.md' }));
     await world.finish();
-    expect(world.shown).toEqual([['Notes/a.md', null]]);
+    expect(world.shown).toEqual([['Notes/a.md', null], ['Notes/c.md', null]]);
   });
 
   it('keeps the waiting note when a folder is listed after it', async () => {

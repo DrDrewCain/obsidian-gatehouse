@@ -947,37 +947,40 @@ describe('createObsidianVault: telling that the kept tab has shown a note', () =
   });
 });
 
-describe('createObsidianVault: the kept tab that follow mode uses', () => {
+describe('createObsidianVault: the tab of follow mode', () => {
   const PERSONS_TAB = { path: 'Notes/mine.md', active: true };
+  const EMPTY_TAB = { path: null, active: false };
 
-  const working = () => {
+  const working = (onShown: () => void = () => undefined) => {
     const app = new App();
     const controls = controlsOf(app);
     controls.addNote('Notes/a.md', NOTE_A, 10);
     controls.addNote('Notes/b.md', NOTE_B, 20);
     controls.addNote('Notes/mine.md', 'mine\n');
+    controls.addNote('Notes/own.md', 'own\n');
     controls.showInView('Notes/mine.md', null);
     controls.activateTab('Notes/mine.md');
-    const vault = createObsidianVault(app, sameEverywhere());
+    const vault = createObsidianVault(app, sameEverywhere(), onShown);
     return { controls, vault, follow: vault.follow };
   };
 
   const made = (controls: AppControls): readonly Call[] => controls.calls().filter(({ method }) => method === 'getLeaf');
+  const opened = (controls: AppControls): readonly Call[] => controls.calls().filter(({ method }) => method === 'openFile');
+  const pathsOf = (controls: AppControls): readonly (string | null)[] => controls.tabs().map(({ path }) => path);
 
-  it('is not there until it is made', async () => {
-    const { controls, vault, follow } = working();
-    expect(follow.exists()).toBe(false);
+  it('is not there until it is made, and the tab of open is not it', async () => {
+    const { vault, follow } = working();
     await vault.open('Notes/a.md', null);
-    expect(follow.exists()).toBe(true);
-    controls.closeTab('Notes/a.md');
     expect(follow.exists()).toBe(false);
+    follow.make();
+    expect(follow.exists()).toBe(true);
   });
 
   it('is made in a split beside the tab of the person, which stays active', () => {
     const { controls, follow } = working();
     follow.make();
     expect(made(controls)).toStrictEqual([call('getLeaf', null, '"split"')]);
-    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: null, active: false }]);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, EMPTY_TAB]);
     expect(controls.whereabouts()).toStrictEqual({ active: 'Notes/mine.md', shown: 'Notes/mine.md' });
     expect(controls.calls().filter(({ method }) => method === 'setActiveLeaf')).toStrictEqual([call('setActiveLeaf', 'Notes/mine.md', '{"focus":true}')]);
   });
@@ -989,19 +992,39 @@ describe('createObsidianVault: the kept tab that follow mode uses', () => {
     expect(controls.whereabouts()).toStrictEqual({ active: 'empty', shown: 'Notes/mine.md' });
   });
 
-  it('is left where it is when it exists', async () => {
-    const { controls, vault, follow } = working();
-    await vault.open('Notes/a.md', null);
+  it('of an earlier turn is used where it is, whatever it shows', async () => {
+    const { controls, follow } = working();
     follow.make();
+    await follow.show('Notes/a.md', null);
+    controls.navigateTab('Notes/a.md', 'Notes/own.md');
     follow.make();
-    expect(made(controls)).toStrictEqual([call('getLeaf', null, '"tab"')]);
+    expect(made(controls)).toHaveLength(1);
   });
 
-  it('is the tab open uses afterwards', async () => {
+  it('is made anew when that of an earlier turn was closed', async () => {
+    const { controls, follow } = working();
+    follow.make();
+    await follow.show('Notes/a.md', null);
+    controls.closeTab('Notes/a.md');
+    follow.make();
+    expect(made(controls)).toHaveLength(2);
+    expect(follow.exists()).toBe(true);
+  });
+
+  it('is apart from the tab of open, which goes on as before', async () => {
     const { controls, vault, follow } = working();
     follow.make();
+    await follow.show('Notes/a.md', null);
     await vault.open('Notes/a.md', null);
-    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/a.md', active: false }]);
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/a.md', active: false }, { path: 'Notes/b.md', active: false }]);
+  });
+
+  it('is not used by show', async () => {
+    const { controls, vault, follow } = working();
+    follow.make();
+    await vault.show('Notes/b.md');
+    expect(pathsOf(controls)).toStrictEqual(['Notes/mine.md', null, 'Notes/b.md']);
   });
 
   it('shows a note at a heading without becoming active', async () => {
@@ -1009,7 +1032,7 @@ describe('createObsidianVault: the kept tab that follow mode uses', () => {
     follow.make();
     await follow.show('Notes/a.md', 'State');
     expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/a.md', active: false }]);
-    expect(controls.calls().filter(({ method }) => method === 'openFile')).toStrictEqual([call('openFile', 'Notes/a.md', '{"active":false,"eState":{"subpath":"#State"}}')]);
+    expect(opened(controls)).toStrictEqual([call('openFile', 'Notes/a.md', '{"active":false,"eState":{"subpath":"#State"}}')]);
     expect(controls.whereabouts()).toStrictEqual({ active: 'Notes/mine.md', shown: 'Notes/mine.md' });
   });
 
@@ -1018,44 +1041,58 @@ describe('createObsidianVault: the kept tab that follow mode uses', () => {
     follow.make();
     await follow.show('Notes/a.md', 'State');
     await follow.show('Notes/a.md', null);
-    expect(controls.calls().filter(({ method }) => method === 'openFile')).toHaveLength(1);
+    expect(opened(controls)).toHaveLength(1);
     await follow.show('Notes/a.md', 'State');
-    expect(controls.calls().filter(({ method }) => method === 'openFile')).toHaveLength(2);
+    expect(opened(controls)).toHaveLength(2);
   });
 
-  it('shows nothing while the person is in it, and again once they have left', async () => {
+  it.each([
+    ['is active in it', (controls: AppControls) => controls.activateTab('Notes/a.md')],
+    ['went from it to a sidebar', (controls: AppControls) => {
+      controls.activateTab('Notes/a.md');
+      controls.activateSidebar();
+    }],
+  ])('shows nothing while the person %s', async (_name, enter) => {
+    const { controls, follow } = working();
+    follow.make();
+    await follow.show('Notes/a.md', null);
+    enter(controls);
+    const before = controls.calls().length;
+    await follow.show('Notes/b.md', null);
+    expect(controls.calls().slice(before)).toStrictEqual([]);
+  });
+
+  it('shows again once the person has left it, whatever note they took it to, and makes no split', async () => {
     const { controls, follow } = working();
     follow.make();
     await follow.show('Notes/a.md', null);
     controls.activateTab('Notes/a.md');
-    const before = controls.calls().length;
+    controls.navigateTab('Notes/a.md', 'Notes/own.md');
     await follow.show('Notes/b.md', null);
-    expect(controls.tabs()).toStrictEqual([{ ...PERSONS_TAB, active: false }, { path: 'Notes/a.md', active: true }]);
-    expect(controls.calls().slice(before)).toStrictEqual([]);
-    controls.activateSidebar();
-    await follow.show('Notes/b.md', null);
-    expect(controls.tabs().map(({ path }) => path)).toStrictEqual(['Notes/mine.md', 'Notes/a.md']);
+    expect(pathsOf(controls)).toStrictEqual(['Notes/mine.md', 'Notes/own.md']);
     controls.activateTab('Notes/mine.md');
     await follow.show('Notes/b.md', null);
     expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/b.md', active: false }]);
+    expect(made(controls)).toHaveLength(1);
   });
 
-  it('leaves a tab the person took to another note to them, and uses a new split', async () => {
+  it('is still the follow tab when the app has emptied it', async () => {
     const { controls, follow } = working();
-    controls.addNote('Notes/own.md', 'own\n');
     follow.make();
     await follow.show('Notes/a.md', null);
-    controls.navigateTab('Notes/a.md', 'Notes/own.md');
+    controls.emptyTab('Notes/a.md');
+    expect(follow.exists()).toBe(true);
     await follow.show('Notes/b.md', null);
-    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/own.md', active: false }, { path: 'Notes/b.md', active: false }]);
-    expect(made(controls)).toStrictEqual([call('getLeaf', null, '"split"'), call('getLeaf', null, '"split"')]);
+    expect(pathsOf(controls)).toStrictEqual(['Notes/mine.md', 'Notes/b.md']);
+    expect(made(controls)).toHaveLength(1);
   });
 
-  it('makes no tab to show a note in once it was closed', async () => {
+  it('is gone when it is closed, and no tab is made to show a note in', async () => {
     const { controls, follow } = working();
     follow.make();
     await follow.show('Notes/a.md', null);
     controls.closeTab('Notes/a.md');
+    expect(follow.exists()).toBe(false);
     await follow.show('Notes/b.md', null);
     expect(controls.tabs()).toStrictEqual([PERSONS_TAB]);
   });
@@ -1066,18 +1103,12 @@ describe('createObsidianVault: the kept tab that follow mode uses', () => {
     const before = controls.paths();
     await expect(follow.show(path, null)).rejects.toThrow(new Error(SENTENCES.noNote));
     expect(controls.paths()).toStrictEqual(before);
-    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: null, active: false }]);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, EMPTY_TAB]);
   });
 
   it('tells it once the note is in the tab', async () => {
-    const app = new App();
-    const controls = controlsOf(app);
-    controls.addNote('Notes/a.md', NOTE_A, 10);
-    controls.addNote('Notes/mine.md', 'mine\n');
-    controls.showInView('Notes/mine.md', null);
-    controls.activateTab('Notes/mine.md');
     let told = 0;
-    const { follow } = createObsidianVault(app, sameEverywhere(), () => {
+    const { follow } = working(() => {
       told += 1;
     });
     follow.make();

@@ -1141,4 +1141,26 @@ describe('follow mode', () => {
     await runCommand(world, 'Follow agents');
     expect([takeNotices(), world.controls.tabs()]).toEqual([[], tabs]);
   });
+
+  it('shows a note an agent opens in the follow tab and in the kept one', async () => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    await clientOf(world).call('notes.open', { path: 'Notes/a.md' });
+    await vi.waitFor(() =>
+      expect(noteTabs(world)).toEqual([{ path: 'Notes/mine.md', active: true }, { path: 'Notes/a.md', active: false }, { path: 'Notes/a.md', active: false }]),
+    );
+  });
+
+  it.each([
+    ['turning it off', (world: World) => runCommand(world, 'Follow agents')],
+    ['the unload', async (world: World) => world.plugin.onunload()],
+  ])('leaves its tab where it is at %s', async (_name, end) => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    await clientOf(world).call('notes.read', { path: 'Notes/a.md' });
+    await vi.waitFor(() => expect(noteTabs(world)).toHaveLength(2));
+    const before = world.controls.tabs();
+    await end(world);
+    expect(world.controls.tabs()).toEqual(before);
+  });
 });

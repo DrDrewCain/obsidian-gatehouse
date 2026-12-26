@@ -31,8 +31,6 @@ const targetOf = (event: LiveEvent): Target | null => {
   return event.ok && event.changeId !== null && event.path !== null ? { path: event.path, heading: null } : null;
 };
 
-const isOwnShowing = (event: LiveEvent): boolean => event.kind === 'request' && event.origin === 'agent' && event.method === 'notes.open';
-
 export const createFollowMode = ({ tab, notify }: FollowDeps): FollowMode => {
   let on = false;
   let busy = false;
@@ -74,10 +72,6 @@ export const createFollowMode = ({ tab, notify }: FollowDeps): FollowMode => {
     push: (event) => {
       check();
       if (!on) return;
-      if (isOwnShowing(event)) {
-        waiting = null;
-        return;
-      }
       const target = targetOf(event);
       if (target === null) return;
       waiting = target;
