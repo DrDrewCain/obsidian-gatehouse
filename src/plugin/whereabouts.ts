@@ -2,6 +2,7 @@ import type { LiveEvent } from '../core/events';
 import type { Clock } from '../core/ports';
 import { LIMITS } from '../shared/protocol';
 import { colourFor } from './liveStore';
+import { noteNamedBy } from './namedNote';
 
 export type ClientPlace = { readonly client: string; readonly colour: number; readonly path: string; readonly heading: string | null; readonly working: boolean };
 export type Whereabouts = {
@@ -41,8 +42,10 @@ export const createWhereabouts = (clock: Clock): Whereabouts => {
 
   return {
     push: (event) => {
-      if (event.kind !== 'request' || event.origin !== 'agent' || event.path === null || !names.includes(event.client)) return;
-      spots.set(event.client, { path: event.path, heading: event.heading, at: clock.now() });
+      if (event.kind !== 'request' || event.origin !== 'agent' || !names.includes(event.client)) return;
+      const path = noteNamedBy(event);
+      if (path === null) return;
+      spots.set(event.client, { path, heading: event.heading, at: clock.now() });
       notify();
     },
     setClients: (next) => {

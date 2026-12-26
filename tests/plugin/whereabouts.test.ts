@@ -50,11 +50,13 @@ describe('where a client is', () => {
     expect(paths(world)).toEqual([['claude-code', 'Notes/a.md', null]]);
   });
 
-  it('is the path of a listing of a folder, which no note has', () => {
+  it.each(['notes.list', 'notes.search'] as const)('stays where it was at %s of a folder, which is no work there', (method) => {
     const world = setUp();
-    world.here.push(requestEvent());
-    world.here.push(requestEvent({ method: 'notes.list', path: 'Notes' }));
-    expect(paths(world)).toEqual([['claude-code', 'Notes', null]]);
+    world.here.push(requestEvent({ heading: 'Method' }));
+    world.time.now = START + LIMITS.liveActiveMs;
+    world.here.push(requestEvent({ method, path: 'Notes' }));
+    expect(paths(world)).toEqual([['claude-code', 'Notes/a.md', 'Method']]);
+    expect([world.here.places()[0]?.working, world.here.nextChange(), world.changes()]).toEqual([false, null, 1]);
   });
 
   it.each([

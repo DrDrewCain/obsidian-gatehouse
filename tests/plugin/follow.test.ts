@@ -119,6 +119,8 @@ describe('what follow mode shows', () => {
 
   it.each([
     ['a request to open a note, which shows it itself', requestEvent({ method: 'notes.open' })],
+    ['a listing of a folder', requestEvent({ method: 'notes.list', path: 'Notes' })],
+    ['a search of a folder', requestEvent({ method: 'notes.search', path: 'Notes' })],
     ['a request without a path', requestEvent({ method: 'vault.info', path: null })],
     ['a request of the person', requestEvent({ origin: 'person' })],
     ['a result without a change', resultEvent()],
@@ -149,6 +151,15 @@ describe('what follow mode shows', () => {
     world.follow.push(requestEvent({ method: 'notes.open', path: 'Notes/c.md' }));
     await world.finish();
     expect(world.shown).toEqual([['Notes/a.md', null]]);
+  });
+
+  it('keeps the waiting note when a folder is listed after it', async () => {
+    const world = following();
+    world.follow.push(requestEvent());
+    world.follow.push(requestEvent({ path: 'Notes/b.md' }));
+    world.follow.push(requestEvent({ method: 'notes.list', path: 'Notes' }));
+    await world.finish();
+    expect(world.shown).toEqual([['Notes/a.md', null], ['Notes/b.md', null]]);
   });
 
   it('goes on after a note that could not be shown', async () => {

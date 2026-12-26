@@ -1,4 +1,5 @@
 import type { LiveEvent } from '../core/events';
+import { noteNamedBy } from './namedNote';
 
 export type FollowTab = {
   readonly exists: () => boolean;
@@ -22,9 +23,12 @@ const OFF_NOTICE = 'Gatehouse: No longer following agents.';
 const ignore = (): void => undefined;
 
 const targetOf = (event: LiveEvent): Target | null => {
-  if (event.origin !== 'agent' || event.path === null) return null;
-  if (event.kind === 'request') return { path: event.path, heading: event.heading };
-  return event.ok && event.changeId !== null ? { path: event.path, heading: null } : null;
+  if (event.origin !== 'agent') return null;
+  if (event.kind === 'request') {
+    const path = noteNamedBy(event);
+    return path === null ? null : { path, heading: event.heading };
+  }
+  return event.ok && event.changeId !== null && event.path !== null ? { path: event.path, heading: null } : null;
 };
 
 const isOwnShowing = (event: LiveEvent): boolean => event.kind === 'request' && event.origin === 'agent' && event.method === 'notes.open';
