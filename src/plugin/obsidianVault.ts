@@ -225,7 +225,12 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
     if (allTabs().some((tab) => tab !== active && tab.view.containerEl.contains(held))) app.workspace.setActiveLeaf(active, { focus: true });
   };
 
-  const guards = createFocusGuards(() => app.workspace.containerEl.ownerDocument, giveKeyboardBack);
+  const onTabsChange = (look: () => void): (() => void) => {
+    const ref = app.workspace.on('layout-change', look);
+    return () => app.workspace.offref(ref);
+  };
+
+  const guards = createFocusGuards(() => app.workspace.containerEl.ownerDocument, onTabsChange, giveKeyboardBack);
 
   const isShownElsewhere = (file: TFile): boolean => allTabs().some((tab) => tab !== activeTab() && fileIn(tab) === file);
 

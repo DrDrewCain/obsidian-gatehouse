@@ -90,6 +90,7 @@ export class FakeDocument extends EventTarget {
   readonly defaultView = new FakeWindow();
   readonly #focusListeners = new Set<unknown>();
   activeElement: FakeElement | null = null;
+  windowFocused = true;
 
   override addEventListener(...added: Parameters<EventTarget['addEventListener']>): void {
     if (added[0] === 'focusin') this.#focusListeners.add(added[1]);
@@ -182,6 +183,7 @@ export class FakeElement extends EventTarget {
 
   focus(): void {
     this.ownerDocument.activeElement = this;
+    if (!this.ownerDocument.windowFocused) return;
     this.ownerDocument.dispatchEvent(new Event('focusin'));
   }
 

@@ -3,7 +3,9 @@ export type FocusGuards = { readonly watch: () => FocusGuard | null; readonly di
 
 const GUARD_MS = 500;
 
-export const createFocusGuards = (documentOf: () => Document, onFocus: () => void): FocusGuards => {
+export type Subscribe = (look: () => void) => () => void;
+
+export const createFocusGuards = (documentOf: () => Document, onTabsChange: Subscribe, look: () => void): FocusGuards => {
   const open = new Set<() => void>();
   let disposed = false;
 
@@ -11,10 +13,12 @@ export const createFocusGuards = (documentOf: () => Document, onFocus: () => voi
     if (disposed) return null;
     const doc = documentOf();
     const win = doc.defaultView ?? window;
-    const listener = (): void => onFocus();
+    const listener = (): void => look();
     let timer: number | null = null;
+    const stopTabs = onTabsChange(listener);
     const end = (): void => {
       doc.removeEventListener('focusin', listener);
+      stopTabs();
       if (timer !== null) win.clearTimeout(timer);
       open.delete(end);
     };
@@ -23,7 +27,11 @@ export const createFocusGuards = (documentOf: () => Document, onFocus: () => voi
     return {
       end,
       endSoon: () => {
-        if (open.has(end)) timer = win.setTimeout(end, GUARD_MS);
+        if (!open.has(end)) return;
+        timer = win.setTimeout(() => {
+          end();
+          look();
+        }, GUARD_MS);
       },
     };
   };

@@ -1200,6 +1200,6 @@ describe('the keyboard after a deleted note', () => {
     await runCommand(world, 'Undo last agent change');
     expect(world.controls.focusListeners()).toBe(1);
     world.plugin.onunload();
-    expect(world.controls.focusListeners()).toBe(0);
+    expect([world.controls.focusListeners(), world.controls.listeners()]).toEqual([0, 0]);
   });
 });

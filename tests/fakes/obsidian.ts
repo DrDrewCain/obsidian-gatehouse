@@ -55,6 +55,8 @@ export type AppControls = {
   readonly mainWindow: () => FakeWindow;
   readonly keyboardIn: () => string | null;
   readonly focusListeners: () => number;
+  readonly unfocusWindow: () => void;
+  readonly withholdLayoutChange: () => void;
 };
 
 type CommandEntry = { readonly id: string; readonly name: string; readonly callback?: () => unknown };
@@ -89,6 +91,7 @@ type Store = {
   readonly viewCreators: Map<string, (leaf: WorkspaceLeaf) => ItemView>;
   readonly settingTabs: PluginSettingTab[];
   readonly document: FakeDocument;
+  layoutChanged: () => void;
 };
 
 const ROOT_PATH = '/';
@@ -563,6 +566,7 @@ export class Workspace extends Events {
     this.containerEl = store.document.createElement('div');
     this.#store = store;
     this.#vault = vault;
+    store.layoutChanged = () => this.trigger('layout-change');
   }
 
   get layoutReady(): boolean {
@@ -667,6 +671,7 @@ const createStore = (): Store => ({
   viewCreators: new Map(),
   settingTabs: [],
   document: new FakeDocument(),
+  layoutChanged: () => undefined,
 });
 
 const addFolderPath = (store: Store, vault: Vault, path: string): void => {
@@ -738,7 +743,10 @@ const goBack = (store: Store, leaf: WorkspaceLeaf): void => {
 const reactToDeletion = (store: Store, deleted: TAbstractFile): void => {
   for (const leaf of store.leaves) {
     if (!(leaf.view instanceof MarkdownView) || leaf.view.file !== deleted) continue;
-    store.document.defaultView.setTimeout(() => goBack(store, leaf), DELETED_NOTE_REACTION_MS);
+    store.document.defaultView.setTimeout(() => {
+      goBack(store, leaf);
+      store.layoutChanged();
+    }, DELETED_NOTE_REACTION_MS);
   }
 };
 
@@ -863,6 +871,12 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache, worksp
   mainWindow: () => workspace.containerEl.ownerDocument.defaultView,
   keyboardIn: () => nameOfLeaf(store.leaves.find((leaf) => leaf.view.containerEl.contains(store.document.activeElement)) ?? null),
   focusListeners: () => store.document.focusListeners(),
+  unfocusWindow: () => {
+    store.document.windowFocused = false;
+  },
+  withholdLayoutChange: () => {
+    store.layoutChanged = () => undefined;
+  },
 });
 
 export class App {
