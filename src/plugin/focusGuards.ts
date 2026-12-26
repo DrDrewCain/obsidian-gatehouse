@@ -11,18 +11,14 @@ export const createFocusGuards = (documentOf: () => Document, onTabsChange: Subs
 
   const watch = (): FocusGuard | null => {
     if (disposed) return null;
-    const doc = documentOf();
-    const win = doc.defaultView ?? window;
-    const listener = (): void => look();
+    const win = documentOf().defaultView ?? window;
     let timer: number | null = null;
-    const stopTabs = onTabsChange(listener);
+    const stopTabs = onTabsChange(look);
     const end = (): void => {
-      doc.removeEventListener('focusin', listener);
       stopTabs();
       if (timer !== null) win.clearTimeout(timer);
       open.delete(end);
     };
-    doc.addEventListener('focusin', listener);
     open.add(end);
     return {
       end,

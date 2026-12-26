@@ -54,7 +54,7 @@ export type AppControls = {
   readonly noteAreas: () => readonly NoteArea[];
   readonly mainWindow: () => FakeWindow;
   readonly keyboardIn: () => string | null;
-  readonly focusListeners: () => number;
+  readonly pressTab: (path: string) => void;
   readonly unfocusWindow: () => void;
   readonly withholdLayoutChange: () => void;
 };
@@ -442,7 +442,11 @@ export class View {
 
   constructor(leaf: WorkspaceLeaf) {
     this.leaf = leaf;
-    this.containerEl = storeOfLeaf(leaf).document.createElement('div');
+    const store = storeOfLeaf(leaf);
+    this.containerEl = store.document.createElement('div');
+    const becomeActive = (): void => activate(store, leaf);
+    this.containerEl.addEventListener('focusin', becomeActive);
+    this.containerEl.addEventListener('pointerdown', becomeActive);
   }
 
   getViewType(): string {
@@ -870,7 +874,11 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache, worksp
   noteAreas: () => store.leaves.flatMap(noteAreaOf),
   mainWindow: () => workspace.containerEl.ownerDocument.defaultView,
   keyboardIn: () => nameOfLeaf(store.leaves.find((leaf) => leaf.view.containerEl.contains(store.document.activeElement)) ?? null),
-  focusListeners: () => store.document.focusListeners(),
+  pressTab: (path) => {
+    const leaf = tabShowing(store, path);
+    leaf.view.containerEl.dispatchEvent(new Event('pointerdown'));
+    leaf.view.containerEl.focus();
+  },
   unfocusWindow: () => {
     store.document.windowFocused = false;
   },

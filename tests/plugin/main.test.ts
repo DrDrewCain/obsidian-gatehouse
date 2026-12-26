@@ -1195,11 +1195,13 @@ describe('the keyboard after a deleted note', () => {
     await clientOf(world).call('notes.create', { path: 'Notes/new.md', content: 'x' });
     world.controls.addNote('Notes/mine.md', 'mine\n');
     world.controls.showInView('Notes/mine.md', null);
-    world.controls.showInView('Notes/new.md', null);
+    world.controls.showInView('Notes/a.md', null);
+    world.controls.navigateTab('Notes/a.md', 'Notes/new.md');
     world.controls.activateTab('Notes/mine.md');
+    world.controls.unfocusWindow();
     await runCommand(world, 'Undo last agent change');
-    expect(world.controls.focusListeners()).toBe(1);
+    expect(world.controls.mainWindow().timers()).toContain(500);
     world.plugin.onunload();
-    expect([world.controls.focusListeners(), world.controls.listeners()]).toEqual([0, 0]);
+    expect([world.controls.mainWindow().timers().includes(500), world.controls.listeners()]).toEqual([false, 0]);
   });
 });

@@ -88,23 +88,8 @@ export class FakeWindow {
 
 export class FakeDocument extends EventTarget {
   readonly defaultView = new FakeWindow();
-  readonly #focusListeners = new Set<unknown>();
   activeElement: FakeElement | null = null;
   windowFocused = true;
-
-  override addEventListener(...added: Parameters<EventTarget['addEventListener']>): void {
-    if (added[0] === 'focusin') this.#focusListeners.add(added[1]);
-    super.addEventListener(...added);
-  }
-
-  override removeEventListener(...removed: Parameters<EventTarget['removeEventListener']>): void {
-    if (removed[0] === 'focusin') this.#focusListeners.delete(removed[1]);
-    super.removeEventListener(...removed);
-  }
-
-  focusListeners(): number {
-    return this.#focusListeners.size;
-  }
 
   createElement(tagName: string): FakeElement {
     return new FakeElement(this, tagName);
@@ -184,7 +169,13 @@ export class FakeElement extends EventTarget {
   focus(): void {
     this.ownerDocument.activeElement = this;
     if (!this.ownerDocument.windowFocused) return;
+    this.#bubble('focusin');
     this.ownerDocument.dispatchEvent(new Event('focusin'));
+  }
+
+  #bubble(type: string): void {
+    this.dispatchEvent(new Event(type));
+    if (this.parent !== null) this.parent.#bubble(type);
   }
 
   click(): void {

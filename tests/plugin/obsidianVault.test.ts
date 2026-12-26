@@ -1143,17 +1143,6 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
   const emptyingAndTrashing = (controls: AppControls): readonly string[] =>
     controls.calls().map(({ method }) => method).filter((method) => method === 'setViewState' || method === 'trashFile');
 
-  it('is taken by the app into a tab that is not active when the app itself deletes the note', async () => {
-    const { app, controls, win } = working();
-    personsSecondTab(controls);
-    const file = app.vault.getFileByPath(NEW);
-    if (file === null) throw new Error('no file');
-    await app.fileManager.trashFile(file);
-    expect([controls.keyboardIn(), pathsOf(controls)]).toStrictEqual(['Notes/mine.md', ['Notes/mine.md', NEW]]);
-    win.runTimers(REACTION_MS);
-    expect([controls.keyboardIn(), pathsOf(controls), controls.whereabouts().active]).toStrictEqual(['Notes/a.md', ['Notes/mine.md', 'Notes/a.md'], 'Notes/mine.md']);
-  });
-
   it('empties the follow tab before the note is trashed, and shows the next note in it', async () => {
     const { controls, vault, follow, win } = working();
     follow.make();
@@ -1206,6 +1195,7 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
     const { controls, vault, win } = working();
     await vault.open('Notes/a.md', null);
     controls.navigateTab('Notes/a.md', NEW);
+    controls.unfocusWindow();
     await vault.trash(NEW);
     expect(count(controls, 'setViewState')).toBe(0);
     win.runTimers(REACTION_MS);
@@ -1224,19 +1214,9 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
     }
     controls.activateTab(NEW);
     await vault.trash(NEW);
-    expect([count(controls, 'setViewState'), controls.focusListeners(), win.timers()]).toStrictEqual([0, 0, [REACTION_MS]]);
+    expect([count(controls, 'setViewState'), controls.listeners(), win.timers()]).toStrictEqual([0, 0, [REACTION_MS]]);
     win.runTimers();
     expect(controls.keyboardIn()).toBe('Notes/a.md');
-  });
-
-  it('gives the keyboard back when a tab of the person that is not active takes it, without holding the trash back', async () => {
-    const { controls, vault, win } = working();
-    personsSecondTab(controls);
-    await vault.trash(NEW);
-    expect([controls.focusListeners(), win.timers()]).toStrictEqual([1, [REACTION_MS, GUARD_MS]]);
-    win.runTimers(REACTION_MS);
-    expect([controls.keyboardIn(), controls.whereabouts().active, pathsOf(controls)]).toStrictEqual(['Notes/mine.md', 'Notes/mine.md', ['Notes/mine.md', 'Notes/a.md']]);
-    expect(controls.calls().filter(({ method }) => method === 'setActiveLeaf')).toStrictEqual([call('setActiveLeaf', 'Notes/mine.md', '{"focus":true}')]);
   });
 
   it('guards a tab the person was last in while they are in a side panel', async () => {
@@ -1244,18 +1224,10 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
     personsSecondTab(controls);
     controls.activateTab(NEW);
     controls.activateSidebar();
+    controls.unfocusWindow();
     await vault.trash(NEW);
     win.runTimers(REACTION_MS);
     expect(controls.keyboardIn()).toBe('empty');
-  });
-
-  it('leaves the keyboard where the person takes it in the half second', async () => {
-    const { controls, vault } = working();
-    controls.showInView('Notes/other.md', null);
-    personsSecondTab(controls);
-    await vault.trash(NEW);
-    controls.activateTab('Notes/other.md');
-    expect(controls.keyboardIn()).toBe('Notes/other.md');
   });
 
   it('ends the guard after half a second', async () => {
@@ -1263,7 +1235,7 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
     personsSecondTab(controls);
     await vault.trash(NEW);
     win.runTimers(GUARD_MS);
-    expect([controls.focusListeners(), win.timers()]).toStrictEqual([0, []]);
+    expect([controls.listeners(), win.timers()]).toStrictEqual([0, []]);
   });
 
   it('ends the guard when it is disposed of, and sets no other afterwards', async () => {
@@ -1271,10 +1243,10 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
     personsSecondTab(controls);
     await vault.trash(NEW);
     vault.dispose();
-    expect([controls.focusListeners(), win.timers()]).toStrictEqual([0, [REACTION_MS]]);
+    expect([controls.listeners(), win.timers()]).toStrictEqual([0, [REACTION_MS]]);
     controls.showInView('Notes/b.md', null);
     await vault.trash('Notes/b.md');
-    expect(controls.focusListeners()).toBe(0);
+    expect(controls.listeners()).toBe(0);
   });
 
   it('sets no guard when no tab of the person shows the note', async () => {
@@ -1282,15 +1254,7 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
     follow.make();
     await follow.show(NEW, null);
     await vault.trash(NEW);
-    expect([controls.focusListeners(), win.timers()]).toStrictEqual([0, []]);
-  });
-
-  it.each(['rejects', 'false', 'kept'] as const)('leaves no listener behind when the trash call ends as %s', async (answer) => {
-    const { controls, vault, win } = working();
-    personsSecondTab(controls);
-    controls.answerTrash(answer);
-    await expect(vault.trash(NEW)).rejects.toThrow();
-    expect([controls.focusListeners(), win.timers()]).toStrictEqual([0, []]);
+    expect([controls.listeners(), win.timers()]).toStrictEqual([0, []]);
   });
 
   const guarded = async () => {
@@ -1313,24 +1277,30 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
     const file = app.vault.getFileByPath(NEW);
     if (file === null) throw new Error('no file');
     await app.fileManager.trashFile(file);
+    expect([controls.keyboardIn(), pathsOf(controls)]).toStrictEqual(['Notes/mine.md', ['Notes/mine.md', NEW]]);
     win.runTimers(REACTION_MS);
-    expect([focuses, layouts]).toStrictEqual([0, ['Notes/a.md']]);
+    expect([focuses, layouts, controls.whereabouts().active]).toStrictEqual([0, ['Notes/a.md'], 'Notes/mine.md']);
   });
 
-  it('gives the keyboard back at the change of the tabs when no focus event is raised', async () => {
+  it('makes a tab the active one when the keyboard arrives in it in a focused window, before the document hears of it', async () => {
+    const { app, controls, win } = await guarded();
+    const heard: (string | null)[] = [];
+    app.workspace.containerEl.ownerDocument.addEventListener('focusin', () => heard.push(controls.whereabouts().active));
+    const file = app.vault.getFileByPath(NEW);
+    if (file === null) throw new Error('no file');
+    await app.fileManager.trashFile(file);
+    win.runTimers(REACTION_MS);
+    expect([heard, controls.whereabouts().active]).toStrictEqual([['Notes/a.md'], 'Notes/a.md']);
+  });
+
+  it('gives the keyboard back at the change of the tabs in a window that is not focused, without holding the trash back', async () => {
     const { controls, vault, win } = await guarded();
     controls.unfocusWindow();
     await vault.trash(NEW);
+    expect([controls.listeners(), win.timers()]).toStrictEqual([1, [REACTION_MS, GUARD_MS]]);
     win.runTimers(REACTION_MS);
-    expect([controls.keyboardIn(), givenBack(controls), win.timers()]).toStrictEqual(['Notes/mine.md', 1, [GUARD_MS]]);
-  });
-
-  it('gives the keyboard back at the focus event when no change of the tabs is reported', async () => {
-    const { controls, vault, win } = await guarded();
-    controls.withholdLayoutChange();
-    await vault.trash(NEW);
-    win.runTimers(REACTION_MS);
-    expect([controls.keyboardIn(), givenBack(controls)]).toStrictEqual(['Notes/mine.md', 1]);
+    expect([controls.keyboardIn(), controls.whereabouts().active, pathsOf(controls)]).toStrictEqual(['Notes/mine.md', 'Notes/mine.md', ['Notes/mine.md', 'Notes/a.md']]);
+    expect(controls.calls().filter(({ method }) => method === 'setActiveLeaf')).toStrictEqual([call('setActiveLeaf', 'Notes/mine.md', '{"focus":true}')]);
   });
 
   it('gives the keyboard back when the half second ends and neither was raised', async () => {
@@ -1341,7 +1311,7 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
     win.runTimers(REACTION_MS);
     expect([controls.keyboardIn(), givenBack(controls)]).toStrictEqual(['Notes/a.md', 0]);
     win.runTimers(GUARD_MS);
-    expect([controls.keyboardIn(), givenBack(controls), controls.focusListeners(), controls.listeners()]).toStrictEqual(['Notes/mine.md', 1, 0, 0]);
+    expect([controls.keyboardIn(), givenBack(controls), controls.listeners()]).toStrictEqual(['Notes/mine.md', 1, 0]);
   });
 
   it('listens for the change of the tabs for half a second only', async () => {
@@ -1363,26 +1333,31 @@ describe('createObsidianVault: a deleted note and the keyboard', () => {
   });
 
   it.each(['rejects', 'false', 'kept'] as const)('stops listening for the change of the tabs when the trash call ends as %s', async (answer) => {
-    const { controls, vault } = await guarded();
+    const { controls, vault, win } = await guarded();
     controls.answerTrash(answer);
     await expect(vault.trash(NEW)).rejects.toThrow();
-    expect([controls.listeners(), givenBack(controls)]).toStrictEqual([0, 0]);
+    expect([controls.listeners(), givenBack(controls), win.timers()]).toStrictEqual([0, 0, []]);
+  });
+
+  it('is limited in a focused window: the tab that took the keyboard is the active one by then, and it is left there', async () => {
+    const { controls, vault, win } = await guarded();
+    await vault.trash(NEW);
+    win.runTimers(REACTION_MS);
+    win.runTimers(GUARD_MS);
+    expect([controls.keyboardIn(), controls.whereabouts().active, givenBack(controls)]).toStrictEqual(['Notes/a.md', 'Notes/a.md', 0]);
   });
 
   it.each([
-    ['a focus event', (app: App) => app.workspace.containerEl.ownerDocument.dispatchEvent(new Event('focusin'))],
-    ['a change of the tabs', (app: App) => app.workspace.trigger('layout-change')],
-    ['the end of the half second', (app: App) => controlsOf(app).mainWindow().runTimers(GUARD_MS)],
-  ])('leaves the keyboard where the person took it at %s', async (_moment, happen) => {
-    const { app, controls, vault } = working();
+    ['at a change of the tabs', (app: App) => app.workspace.trigger('layout-change')],
+    ['when the half second ends', (app: App) => controlsOf(app).mainWindow().runTimers(GUARD_MS)],
+  ])('leaves the keyboard in a tab the person clicked into, %s', async (_moment, happen) => {
+    const { app, controls, vault, win } = working();
     controls.showInView('Notes/other.md', null);
     personsSecondTab(controls);
-    controls.unfocusWindow();
-    controls.withholdLayoutChange();
     await vault.trash(NEW);
-    controlsOf(app).mainWindow().runTimers(REACTION_MS);
-    controls.activateTab('Notes/other.md');
+    win.runTimers(REACTION_MS);
+    controls.pressTab('Notes/other.md');
     happen(app);
-    expect([controls.keyboardIn(), givenBack(controls)]).toStrictEqual(['Notes/other.md', 0]);
+    expect([controls.keyboardIn(), controls.whereabouts().active, givenBack(controls)]).toStrictEqual(['Notes/other.md', 'Notes/other.md', 0]);
   });
 });
