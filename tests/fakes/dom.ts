@@ -79,13 +79,17 @@ export class FakeWindow {
     for (const frame of this.#frames.splice(0)) frame.run();
   }
 
-  runTimers(): void {
-    for (const timer of this.#timers.splice(0)) timer.run();
+  runTimers(upTo = Number.POSITIVE_INFINITY): void {
+    const due = this.#timers.filter((timer) => timer.ms <= upTo);
+    this.#timers = this.#timers.filter((timer) => timer.ms > upTo);
+    for (const timer of due) timer.run();
   }
 }
 
-export class FakeDocument {
+export class FakeDocument extends EventTarget {
   readonly defaultView = new FakeWindow();
+  activeElement: FakeElement | null = null;
+  windowFocused = true;
 
   createElement(tagName: string): FakeElement {
     return new FakeElement(this, tagName);
@@ -155,6 +159,23 @@ export class FakeElement extends EventTarget {
 
   all(className: string): readonly FakeElement[] {
     return this.children.flatMap((child) => [...(child.className.split(' ').includes(className) ? [child] : []), ...child.all(className)]);
+  }
+
+  contains(other: FakeElement | null): boolean {
+    if (other === null) return false;
+    return other === this || this.contains(other.parent);
+  }
+
+  focus(): void {
+    this.ownerDocument.activeElement = this;
+    if (!this.ownerDocument.windowFocused) return;
+    this.#bubble('focusin');
+    this.ownerDocument.dispatchEvent(new Event('focusin'));
+  }
+
+  #bubble(type: string): void {
+    this.dispatchEvent(new Event(type));
+    if (this.parent !== null) this.parent.#bubble(type);
   }
 
   click(): void {

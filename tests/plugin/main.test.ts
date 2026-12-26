@@ -8,6 +8,7 @@ import type { BridgeClient } from '../../src/launcher/bridgeClient';
 import GatehousePlugin from '../../src/plugin/main';
 import { DEFAULT_SETTINGS } from '../../src/plugin/settings';
 import { LEVEL_SENTENCES, clientConfig } from '../../src/plugin/settingsText';
+import { isRecord } from '../../src/core/validate';
 import { LIMITS } from '../../src/shared/protocol';
 import type { Level } from '../../src/shared/protocol';
 import { descriptorPathFor, launcherPathFor, logPathFor, runtimeDirIn, socketPathFor, vaultKeyFor } from '../../src/transport/runtimeDir';
@@ -281,7 +282,7 @@ describe('the adopted lessons', () => {
     await world.plugin.onload();
     expect(world.controls.listeners()).toBe(0);
     world.controls.readyLayout();
-    expect(world.controls.listeners()).toBe(2);
+    expect(world.controls.listeners()).toBe(7);
     world.plugin.onunload();
     expect(world.controls.listeners()).toBe(0);
   });
@@ -436,7 +437,7 @@ describe('the commands that adopt and drop a lesson', () => {
 });
 
 describe('a change of the level', () => {
-  it('has the eight commands', async () => {
+  it('has the nine commands', async () => {
     const world = await loadAndReady('off');
     expect(world.controls.commands().map(({ id, name }) => [id, name])).toEqual([
       ['turn-off', 'Turn off'],
@@ -445,6 +446,7 @@ describe('a change of the level', () => {
       ['undo-last-agent-change', 'Undo last agent change'],
       ['show-activity', 'Show activity'],
       ['show-brain', 'Show brain'],
+      ['follow-agents', 'Follow agents'],
       ['adopt-lesson', 'Adopt this note as a lesson'],
       ['drop-lesson', 'Stop treating this note as a lesson'],
     ]);
@@ -475,6 +477,7 @@ describe('a change of the level', () => {
       ['Undo last agent change', false],
       ['Show activity', false],
       ['Show brain', false],
+      ['Follow agents', false],
     ]);
     await items[1]?.choose();
     expect(shownText(world)).toBe('Gatehouse: Read');
@@ -998,5 +1001,207 @@ describe('the plugin as it unloads', () => {
     await loading;
     expect(world.controls.commands()).toEqual([]);
     expect(world.controls.statusBarItems()).toEqual([]);
+  });
+});
+
+describe('the name tags in open notes', () => {
+  const tagsIn = (world: World, path: string): readonly string[] => {
+    world.controls.mainWindow().runFrames();
+    return world.controls
+      .noteAreas()
+      .filter((area) => area.path === path)
+      .flatMap((area) => area.contentEl.all('gatehouse-tag').map((tag) => tag.textContent));
+  };
+
+  const reading = async (): Promise<{ readonly world: World; readonly client: BridgeClient }> => {
+    const world = await loadAndReady('read');
+    await running(world);
+    world.controls.addNote('Notes/mine.md', '# Method\n');
+    world.controls.showInView('Notes/mine.md', null);
+    const client = clientOf(world);
+    await client.call('notes.read', { path: 'Notes/mine.md', heading: 'Method' });
+    return { world, client };
+  };
+
+  it('show an agent on the note it reads, rest it after 5 seconds by one timer, and drop it when it leaves', async () => {
+    const { world, client } = await reading();
+    expect(tagsIn(world, 'Notes/mine.md')).toEqual(['“probe” · Method']);
+    expect(world.controls.mainWindow().timers()).toHaveLength(1);
+    client.close();
+    await vi.waitFor(() => expect(tagsIn(world, 'Notes/mine.md')).toEqual([]));
+  });
+
+  it('show on a tab that appears later, at the change of layout and at the opening of a file', async () => {
+    const { world } = await reading();
+    for (const event of ['layout-change', 'file-open']) {
+      world.controls.showInView('Notes/mine.md', null);
+      world.plugin.app.workspace.trigger(event);
+      expect(tagsIn(world, 'Notes/mine.md').every((text) => text === '“probe” · Method')).toBe(true);
+    }
+    expect(tagsIn(world, 'Notes/mine.md')).toHaveLength(3);
+  });
+
+  it('show in the tab of Gatehouse once it has shown the note', async () => {
+    const { world, client } = await reading();
+    tagsIn(world, 'Notes/mine.md');
+    await client.call('notes.open', { path: 'Notes/a.md' });
+    expect(tagsIn(world, 'Notes/a.md')).toEqual(['“probe”']);
+  });
+
+  it('pass over a tab that holds no loaded note', async () => {
+    const { world } = await reading();
+    world.controls.addNote('Notes/later.md', 'later\n');
+    world.controls.showInView('Notes/later.md', null);
+    world.controls.deferTab('Notes/later.md');
+    world.plugin.app.workspace.trigger('layout-change');
+    expect(tagsIn(world, 'Notes/mine.md')).toEqual(['“probe” · Method']);
+  });
+
+  it('go with a renamed note and are gone with a deleted one', async () => {
+    const { world } = await reading();
+    tagsIn(world, 'Notes/mine.md');
+    world.controls.renameNote('Notes/mine.md', 'Notes/moved.md');
+    expect(tagsIn(world, 'Notes/moved.md')).toEqual(['“probe” · Method']);
+    world.controls.removeNote('Notes/moved.md');
+    expect(tagsIn(world, 'Notes/moved.md')).toEqual([]);
+  });
+
+  it('are all gone after the unload, with nothing left waiting', async () => {
+    const { world } = await reading();
+    expect(tagsIn(world, 'Notes/mine.md')).toHaveLength(1);
+    world.plugin.onunload();
+    expect(world.controls.noteAreas().flatMap((area) => area.contentEl.children)).toEqual([]);
+    expect([world.controls.mainWindow().timers(), world.controls.mainWindow().frames(), world.controls.listeners()]).toEqual([[], 0, 0]);
+  });
+});
+
+describe('follow mode', () => {
+  const ON = 'Gatehouse: Following agents. Their notes show in the tab beside yours.';
+  const OFF = 'Gatehouse: No longer following agents.';
+
+  const menuItem = (world: World) => {
+    world.controls.statusBarItems()[0]?.dispatchEvent(new Event('click'));
+    const item = takeMenus()[0]?.items.find(({ title }) => title === 'Follow agents');
+    if (item === undefined) throw new Error('no menu item');
+    return item;
+  };
+
+  const working = async (): Promise<World> => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    world.controls.addNote('Notes/mine.md', 'mine\n');
+    world.controls.showInView('Notes/mine.md', null);
+    world.controls.activateTab('Notes/mine.md');
+    return world;
+  };
+
+  const noteTabs = (world: World) => world.controls.tabs().filter(({ path }) => path !== null);
+
+  it('has a command, and a menu item that is ticked while it is on', async () => {
+    const world = await working();
+    expect(world.controls.commands().find(({ id }) => id === 'follow-agents')?.name).toBe('Follow agents');
+    takeNotices();
+    expect(menuItem(world).checked).toBe(false);
+    await runCommand(world, 'Follow agents');
+    expect(menuItem(world).checked).toBe(true);
+    await menuItem(world).choose();
+    expect(menuItem(world).checked).toBe(false);
+    expect(takeNotices()).toEqual([ON, OFF]);
+    expect(world.controls.savedData()).toEqual([]);
+  });
+
+  it('shows the notes of the agents beside the person, a new one among them', async () => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    const client = clientOf(world);
+    await client.call('notes.read', { path: 'Notes/a.md' });
+    await vi.waitFor(() => expect(noteTabs(world)).toEqual([{ path: 'Notes/mine.md', active: true }, { path: 'Notes/a.md', active: false }]));
+    await client.call('notes.create', { path: 'Notes/new.md', content: 'x' });
+    await vi.waitFor(() => expect(noteTabs(world)).toEqual([{ path: 'Notes/mine.md', active: true }, { path: 'Notes/new.md', active: false }]));
+    world.controls.mainWindow().runFrames();
+    expect(world.controls.noteAreas().map((area) => [area.path, area.contentEl.all('gatehouse-tag').length])).toEqual([['Notes/mine.md', 0], ['Notes/new.md', 1]]);
+  });
+
+  it('turns off with the notice when its tab is closed', async () => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    await clientOf(world).call('notes.read', { path: 'Notes/a.md' });
+    await vi.waitFor(() => expect(noteTabs(world)).toHaveLength(2));
+    takeNotices();
+    world.controls.closeTab('Notes/a.md');
+    world.plugin.app.workspace.trigger('layout-change');
+    expect([takeNotices(), menuItem(world).checked]).toEqual([[OFF], false]);
+  });
+
+  it('is off without a word after the unload, and cannot be turned on', async () => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    takeNotices();
+    world.plugin.onunload();
+    const tabs = world.controls.tabs();
+    await runCommand(world, 'Follow agents');
+    expect([takeNotices(), world.controls.tabs()]).toEqual([[], tabs]);
+  });
+
+  it('shows a note an agent opens in the follow tab and in the kept one', async () => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    await clientOf(world).call('notes.open', { path: 'Notes/a.md' });
+    await vi.waitFor(() =>
+      expect(noteTabs(world)).toEqual([{ path: 'Notes/mine.md', active: true }, { path: 'Notes/a.md', active: false }, { path: 'Notes/a.md', active: false }]),
+    );
+  });
+
+  it.each([
+    ['turning it off', (world: World) => runCommand(world, 'Follow agents')],
+    ['the unload', async (world: World) => world.plugin.onunload()],
+  ])('leaves its tab where it is at %s', async (_name, end) => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    await clientOf(world).call('notes.read', { path: 'Notes/a.md' });
+    await vi.waitFor(() => expect(noteTabs(world)).toHaveLength(2));
+    const before = world.controls.tabs();
+    await end(world);
+    expect(world.controls.tabs()).toEqual(before);
+  });
+});
+
+describe('the keyboard after a deleted note', () => {
+  it('stays with the person when an agent undoes the note that follow mode shows', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    world.controls.addNote('Notes/mine.md', 'mine\n');
+    world.controls.showInView('Notes/mine.md', null);
+    world.controls.activateTab('Notes/mine.md');
+    await runCommand(world, 'Follow agents');
+    const client = clientOf(world);
+    const shown = (): readonly (string | null)[] => world.controls.tabs().map(({ path }) => path);
+    await client.call('notes.read', { path: 'Notes/a.md' });
+    await vi.waitFor(() => expect(shown()).toContain('Notes/a.md'));
+    const created = await client.call('notes.create', { path: 'Notes/new.md', content: 'x' });
+    await vi.waitFor(() => expect(shown()).toContain('Notes/new.md'));
+    if (!created.ok || !isRecord(created.value)) throw new Error('not created');
+    takeNotices();
+    expect(await client.call('changes.undo', { id: created.value['changeId'] })).toMatchObject({ ok: true });
+    world.controls.mainWindow().runTimers();
+    expect([world.controls.keyboardIn(), shown().filter((path) => path !== 'Notes/mine.md'), takeNotices()]).toEqual(['Notes/mine.md', [null], []]);
+    world.controls.statusBarItems()[0]?.dispatchEvent(new Event('click'));
+    expect(takeMenus()[0]?.items.find(({ title }) => title === 'Follow agents')?.checked).toBe(true);
+  });
+
+  it('is no longer guarded once the plugin is unloaded', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    await clientOf(world).call('notes.create', { path: 'Notes/new.md', content: 'x' });
+    world.controls.addNote('Notes/mine.md', 'mine\n');
+    world.controls.showInView('Notes/mine.md', null);
+    world.controls.showInView('Notes/a.md', null);
+    world.controls.navigateTab('Notes/a.md', 'Notes/new.md');
+    world.controls.activateTab('Notes/mine.md');
+    world.controls.unfocusWindow();
+    await runCommand(world, 'Undo last agent change');
+    expect(world.controls.mainWindow().timers()).toContain(500);
+    world.plugin.onunload();
+    expect([world.controls.mainWindow().timers().includes(500), world.controls.listeners()]).toEqual([false, 0]);
   });
 });

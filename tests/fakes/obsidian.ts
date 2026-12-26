@@ -1,10 +1,12 @@
 import { FakeDocument, FakeElement } from './dom';
+import type { FakeWindow } from './dom';
 
 export type Call = { readonly method: string; readonly path: string | null; readonly detail: string | null };
 
 type TrashAnswer = 'true' | 'nothing' | 'false' | 'kept' | 'rejects';
 
 type Tab = { readonly path: string | null; readonly active: boolean };
+type NoteArea = { readonly path: string; readonly contentEl: FakeElement };
 type Whereabouts = { readonly active: string | null; readonly shown: string | null };
 
 export type AppControls = {
@@ -19,6 +21,7 @@ export type AppControls = {
   readonly moveToSidebar: (path: string) => void;
   readonly navigateTab: (from: string, to: string) => void;
   readonly emptyTab: (path: string) => void;
+  readonly deferTab: (path: string) => void;
   readonly refuseToShow: (path: string) => void;
   readonly closeTab: (path: string) => void;
   readonly tabs: () => readonly Tab[];
@@ -48,6 +51,12 @@ export type AppControls = {
   readonly viewTypes: () => readonly string[];
   readonly settingTabs: () => readonly PluginSettingTab[];
   readonly sideViews: () => readonly ItemView[];
+  readonly noteAreas: () => readonly NoteArea[];
+  readonly mainWindow: () => FakeWindow;
+  readonly keyboardIn: () => string | null;
+  readonly pressTab: (path: string) => void;
+  readonly unfocusWindow: () => void;
+  readonly withholdLayoutChange: () => void;
 };
 
 type CommandEntry = { readonly id: string; readonly name: string; readonly callback?: () => unknown };
@@ -81,9 +90,12 @@ type Store = {
   readonly commands: CommandEntry[];
   readonly viewCreators: Map<string, (leaf: WorkspaceLeaf) => ItemView>;
   readonly settingTabs: PluginSettingTab[];
+  readonly document: FakeDocument;
+  layoutChanged: () => void;
 };
 
 const ROOT_PATH = '/';
+const DELETED_NOTE_REACTION_MS = 60;
 const DEFAULT_BASE_PATH = '/vault';
 const VAULT_NAME = 'Stand-in vault';
 const FRONT_MATTER_FENCE = '---\n';
@@ -414,6 +426,7 @@ export class FileManager {
     if (trashAnswer === 'false') return false;
     if (trashAnswer === 'kept') return true;
     detach(this.#store, file);
+    reactToDeletion(this.#store, file);
     return trashAnswer === 'true' ? true : undefined;
   }
 
@@ -425,9 +438,15 @@ export class FileManager {
 
 export class View {
   leaf: WorkspaceLeaf;
+  readonly containerEl: FakeElement;
 
   constructor(leaf: WorkspaceLeaf) {
     this.leaf = leaf;
+    const store = storeOfLeaf(leaf);
+    this.containerEl = store.document.createElement('div');
+    const becomeActive = (): void => activate(store, leaf);
+    this.containerEl.addEventListener('focusin', becomeActive);
+    this.containerEl.addEventListener('pointerdown', becomeActive);
   }
 
   getViewType(): string {
@@ -441,7 +460,14 @@ class EmptyView extends View {
   }
 }
 
+class DeferredView extends View {
+  override getViewType(): string {
+    return 'markdown';
+  }
+}
+
 export class MarkdownView extends View {
+  readonly contentEl: FakeElement = new FakeDocument().createElement('div');
   file: TFile | null = null;
   typed: string | null = null;
 
@@ -473,10 +499,12 @@ const storeOfLeaf = (leaf: WorkspaceLeaf): Store => {
 };
 
 export class WorkspaceLeaf {
-  view: MarkdownView | ItemView | EmptyView = new EmptyView(this);
+  view: MarkdownView | ItemView | EmptyView | DeferredView;
+  readonly earlier: TFile[] = [];
 
   constructor(store: Store) {
     leafStores.set(this, store);
+    this.view = new EmptyView(this);
   }
 
   detach(): void {
@@ -496,6 +524,7 @@ export class WorkspaceLeaf {
     record(store, 'openFile', file.path, JSON.stringify(openState ?? null));
     await Promise.resolve();
     if (store.unshowable.has(file.path)) return;
+    remember(this, file);
     const view = new MarkdownView(this);
     view.file = heldFile(store, file);
     this.view = view;
@@ -505,6 +534,11 @@ export class WorkspaceLeaf {
   async setViewState(state: { readonly type: string }): Promise<void> {
     const store = storeOfLeaf(this);
     record(store, 'setViewState', null, state.type);
+    if (state.type === 'empty') {
+      await Promise.resolve();
+      this.view = new EmptyView(this);
+      return;
+    }
     const create = store.viewCreators.get(state.type);
     if (create === undefined) throw new Error('No view has this type.');
     await Promise.resolve();
@@ -526,13 +560,17 @@ export class ItemView extends View {
   }
 }
 
-export class Workspace {
+export class Workspace extends Events {
+  readonly containerEl: FakeElement;
   readonly #store: Store;
   readonly #vault: Vault;
 
   constructor(store: Store, vault: Vault) {
+    super();
+    this.containerEl = store.document.createElement('div');
     this.#store = store;
     this.#vault = vault;
+    store.layoutChanged = () => this.trigger('layout-change');
   }
 
   get layoutReady(): boolean {
@@ -545,13 +583,14 @@ export class Workspace {
     if (newLeaf !== true && typeof newLeaf !== 'string' && activeLeaf !== null) return activeLeaf;
     const leaf = new WorkspaceLeaf(this.#store);
     this.#store.leaves.push(leaf);
-    if (newLeaf === 'tab' || newLeaf === true) activate(this.#store, leaf);
+    if (newLeaf === 'tab' || newLeaf === 'split' || newLeaf === true) activate(this.#store, leaf);
     return leaf;
   }
 
   setActiveLeaf(leaf: WorkspaceLeaf, params?: { readonly focus?: boolean }): void {
     record(this.#store, 'setActiveLeaf', pathShownIn(leaf), JSON.stringify(params ?? null));
     activate(this.#store, leaf);
+    if (params?.focus === true) leaf.view.containerEl.focus();
   }
 
   getActiveFile(): TFile | null {
@@ -635,6 +674,8 @@ const createStore = (): Store => ({
   commands: [],
   viewCreators: new Map(),
   settingTabs: [],
+  document: new FakeDocument(),
+  layoutChanged: () => undefined,
 });
 
 const addFolderPath = (store: Store, vault: Vault, path: string): void => {
@@ -687,13 +728,42 @@ const pathShownIn = (leaf: WorkspaceLeaf): string | null => (leaf.view instanceo
 
 const nameOfLeaf = (leaf: WorkspaceLeaf | null): string | null => (leaf === null ? null : (pathShownIn(leaf) ?? leaf.view.getViewType()));
 
+const remember = (leaf: WorkspaceLeaf, next: TFile): void => {
+  if (leaf.view instanceof MarkdownView && leaf.view.file !== null && leaf.view.file !== next) leaf.earlier.push(leaf.view.file);
+};
+
+const goBack = (store: Store, leaf: WorkspaceLeaf): void => {
+  const back = leaf.earlier.filter((file) => store.entries.get(file.path) === file).at(-1);
+  if (back === undefined) {
+    leaf.view = new EmptyView(leaf);
+    return;
+  }
+  const view = new MarkdownView(leaf);
+  view.file = back;
+  leaf.view = view;
+  view.containerEl.focus();
+};
+
+const reactToDeletion = (store: Store, deleted: TAbstractFile): void => {
+  for (const leaf of store.leaves) {
+    if (!(leaf.view instanceof MarkdownView) || leaf.view.file !== deleted) continue;
+    store.document.defaultView.setTimeout(() => {
+      goBack(store, leaf);
+      store.layoutChanged();
+    }, DELETED_NOTE_REACTION_MS);
+  }
+};
+
 const tabShowing = (store: Store, path: string): WorkspaceLeaf => {
   const leaf = store.leaves.find((candidate) => pathShownIn(candidate) === path);
   if (leaf === undefined) throw new Error('The stand-in has no tab that shows that path.');
   return leaf;
 };
 
-const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppControls => ({
+const noteAreaOf = ({ view }: WorkspaceLeaf): readonly NoteArea[] =>
+  view instanceof MarkdownView && view.file !== null ? [{ path: view.file.path, contentEl: view.contentEl }] : [];
+
+const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache, workspace: Workspace): AppControls => ({
   addNote: (path, content, mtime = 1) => addNotePath(store, vault, path, content, mtime),
   addFolder: (path) => addFolderPath(store, vault, path),
   setBasePath: (basePath) => {
@@ -707,7 +777,9 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   },
   showInView: (path, typed) => showPath(store, path, typed),
   activateTab: (path) => {
-    activate(store, tabShowing(store, path));
+    const leaf = tabShowing(store, path);
+    activate(store, leaf);
+    leaf.view.containerEl.focus();
   },
   activateSidebar: () => {
     const leaf = new WorkspaceLeaf(store);
@@ -724,11 +796,16 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
     const leaf = tabShowing(store, from);
     const view = new MarkdownView(leaf);
     view.file = noteAt(store, to);
+    remember(leaf, view.file);
     leaf.view = view;
   },
   emptyTab: (path) => {
     const leaf = tabShowing(store, path);
     leaf.view = new EmptyView(leaf);
+  },
+  deferTab: (path) => {
+    const leaf = tabShowing(store, path);
+    leaf.view = new DeferredView(leaf);
   },
   refuseToShow: (path) => {
     store.unshowable.add(path);
@@ -767,7 +844,7 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   activate: (path) => {
     store.activeFile = path === null ? null : noteAt(store, path);
   },
-  listeners: () => vault.listeners() + metadata.listeners(),
+  listeners: () => vault.listeners() + metadata.listeners() + workspace.listeners(),
   content: (path) => store.contents.get(path),
   paths: () => [...store.entries.keys()].filter((path) => path !== ROOT_PATH).sort(),
   calls: () => [...store.calls],
@@ -794,6 +871,20 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   viewTypes: () => [...store.viewCreators.keys()],
   settingTabs: () => [...store.settingTabs],
   sideViews: () => store.leaves.flatMap((leaf) => (leaf.view instanceof ItemView ? [leaf.view] : [])),
+  noteAreas: () => store.leaves.flatMap(noteAreaOf),
+  mainWindow: () => workspace.containerEl.ownerDocument.defaultView,
+  keyboardIn: () => nameOfLeaf(store.leaves.find((leaf) => leaf.view.containerEl.contains(store.document.activeElement)) ?? null),
+  pressTab: (path) => {
+    const leaf = tabShowing(store, path);
+    leaf.view.containerEl.dispatchEvent(new Event('pointerdown'));
+    leaf.view.containerEl.focus();
+  },
+  unfocusWindow: () => {
+    store.document.windowFocused = false;
+  },
+  withholdLayoutChange: () => {
+    store.layoutChanged = () => undefined;
+  },
 });
 
 export class App {
@@ -808,7 +899,7 @@ export class App {
     store.entries.set(ROOT_PATH, new TFolder(this.vault, ROOT_PATH));
     this.workspace = new Workspace(store, this.vault);
     this.fileManager = new FileManager(store, this.vault);
-    registry.set(this, controlsFor(store, this.vault, this.metadataCache));
+    registry.set(this, controlsFor(store, this.vault, this.metadataCache, this.workspace));
     appStores.set(this, store);
   }
 }
