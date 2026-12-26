@@ -28,6 +28,7 @@ Gatehouse listens on a socket file in `~/.obsidian-gatehouse`, a folder that onl
 - **Changes beyond what the list of changes holds.** The list keeps the latest 100 changes (`journalMaxEntries`) and at most 8,388,608 bytes of earlier text (`journalMaxBytes`). An agent that makes many changes can push older ones out, and they can then no longer be undone. The list is empty again after the plugin or the app restarts. A change also cannot be undone if the note has changed since.
 - **Floods within the limits.** The limits below bound what a client can do. Within them a client can still fill the feed in the panel and push older lines out of it and out of the log.
 - **Changes made to the vault by other means.** Sync, a file manager or another program can change a note while Gatehouse is off or running, and a changed note that was adopted stays adopted. The list of adopted lessons follows renames and deletes only while the plugin runs. An adopted entry whose note is gone stays until you forget it in the settings.
+- **The keyboard moving when a note is deleted.** When a note is deleted while a tab you are not in shows it, Obsidian takes that tab back to the note it showed before and puts the keyboard there, so what you type next lands in that note. Gatehouse deletes a note in one case, when a change that created it is undone. It empties its own tabs first, so they do not cause this. It does not protect a tab of your own while you are working in Obsidian. While Obsidian's window is in the background it gives the keyboard back to the tab you were in, and only if the app moved it within half a second.
 - **Anything on mobile.** Gatehouse is for the desktop only. It does not run on Windows either.
 
 ### The limits
@@ -63,6 +64,8 @@ Not yet checked in the app:
 - pop-out windows
 - very large vaults
 - the settings screen
+- name tags and follow mode on a window that is in view
+- the keyboard after a deletion while Obsidian's window is the focused one
 
 ## Reporting a problem
 
