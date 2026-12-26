@@ -1047,6 +1047,15 @@ describe('the name tags in open notes', () => {
     expect(tagsIn(world, 'Notes/a.md')).toEqual(['“probe”']);
   });
 
+  it('pass over a tab that holds no loaded note', async () => {
+    const { world } = await reading();
+    world.controls.addNote('Notes/later.md', 'later\n');
+    world.controls.showInView('Notes/later.md', null);
+    world.controls.emptyTab('Notes/later.md');
+    world.plugin.app.workspace.trigger('layout-change');
+    expect(tagsIn(world, 'Notes/mine.md')).toEqual(['“probe” · Method']);
+  });
+
   it('go with a renamed note and are gone with a deleted one', async () => {
     const { world } = await reading();
     tagsIn(world, 'Notes/mine.md');
