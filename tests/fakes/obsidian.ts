@@ -21,6 +21,7 @@ export type AppControls = {
   readonly moveToSidebar: (path: string) => void;
   readonly navigateTab: (from: string, to: string) => void;
   readonly emptyTab: (path: string) => void;
+  readonly deferTab: (path: string) => void;
   readonly refuseToShow: (path: string) => void;
   readonly closeTab: (path: string) => void;
   readonly tabs: () => readonly Tab[];
@@ -445,6 +446,12 @@ class EmptyView extends View {
   }
 }
 
+class DeferredView extends View {
+  override getViewType(): string {
+    return 'markdown';
+  }
+}
+
 export class MarkdownView extends View {
   readonly contentEl: FakeElement = new FakeDocument().createElement('div');
   file: TFile | null = null;
@@ -478,7 +485,7 @@ const storeOfLeaf = (leaf: WorkspaceLeaf): Store => {
 };
 
 export class WorkspaceLeaf {
-  view: MarkdownView | ItemView | EmptyView = new EmptyView(this);
+  view: MarkdownView | ItemView | EmptyView | DeferredView = new EmptyView(this);
 
   constructor(store: Store) {
     leafStores.set(this, store);
@@ -739,6 +746,10 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache, worksp
   emptyTab: (path) => {
     const leaf = tabShowing(store, path);
     leaf.view = new EmptyView(leaf);
+  },
+  deferTab: (path) => {
+    const leaf = tabShowing(store, path);
+    leaf.view = new DeferredView(leaf);
   },
   refuseToShow: (path) => {
     store.unshowable.add(path);

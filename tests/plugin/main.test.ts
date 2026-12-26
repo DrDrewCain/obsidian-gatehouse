@@ -1051,7 +1051,7 @@ describe('the name tags in open notes', () => {
     const { world } = await reading();
     world.controls.addNote('Notes/later.md', 'later\n');
     world.controls.showInView('Notes/later.md', null);
-    world.controls.emptyTab('Notes/later.md');
+    world.controls.deferTab('Notes/later.md');
     world.plugin.app.workspace.trigger('layout-change');
     expect(tagsIn(world, 'Notes/mine.md')).toEqual(['“probe” · Method']);
   });
