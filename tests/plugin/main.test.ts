@@ -8,6 +8,7 @@ import type { BridgeClient } from '../../src/launcher/bridgeClient';
 import GatehousePlugin from '../../src/plugin/main';
 import { DEFAULT_SETTINGS } from '../../src/plugin/settings';
 import { LEVEL_SENTENCES, clientConfig } from '../../src/plugin/settingsText';
+import { isRecord } from '../../src/core/validate';
 import { LIMITS } from '../../src/shared/protocol';
 import type { Level } from '../../src/shared/protocol';
 import { descriptorPathFor, launcherPathFor, logPathFor, runtimeDirIn, socketPathFor, vaultKeyFor } from '../../src/transport/runtimeDir';
@@ -1166,6 +1167,28 @@ describe('follow mode', () => {
 });
 
 describe('the keyboard after a deleted note', () => {
+  it('stays with the person when an agent undoes the note that follow mode shows', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    world.controls.addNote('Notes/mine.md', 'mine\n');
+    world.controls.showInView('Notes/mine.md', null);
+    world.controls.activateTab('Notes/mine.md');
+    await runCommand(world, 'Follow agents');
+    const client = clientOf(world);
+    const shown = (): readonly (string | null)[] => world.controls.tabs().map(({ path }) => path);
+    await client.call('notes.read', { path: 'Notes/a.md' });
+    await vi.waitFor(() => expect(shown()).toContain('Notes/a.md'));
+    const created = await client.call('notes.create', { path: 'Notes/new.md', content: 'x' });
+    await vi.waitFor(() => expect(shown()).toContain('Notes/new.md'));
+    if (!created.ok || !isRecord(created.value)) throw new Error('not created');
+    takeNotices();
+    expect(await client.call('changes.undo', { id: created.value['changeId'] })).toMatchObject({ ok: true });
+    world.controls.mainWindow().runTimers();
+    expect([world.controls.keyboardIn(), shown().filter((path) => path !== 'Notes/mine.md'), takeNotices()]).toEqual(['Notes/mine.md', [null], []]);
+    world.controls.statusBarItems()[0]?.dispatchEvent(new Event('click'));
+    expect(takeMenus()[0]?.items.find(({ title }) => title === 'Follow agents')?.checked).toBe(true);
+  });
+
   it('is no longer guarded once the plugin is unloaded', async () => {
     const world = await loadAndReady('edit');
     await running(world);
