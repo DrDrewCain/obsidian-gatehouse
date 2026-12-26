@@ -62,7 +62,7 @@ const setProperty = (frontmatter: unknown, key: string, value: PropertyValue): v
   frontmatter[key] = typeof value === 'object' ? [...value] : value;
 };
 
-export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
+export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => void = () => undefined): VaultPort => {
   const diskAdapter = (): FileSystemAdapter => {
     const { adapter } = app.vault;
     if (adapter instanceof FileSystemAdapter) return adapter;
@@ -143,6 +143,7 @@ export const createObsidianVault = (app: App, fs: RealPathPort): VaultPort => {
     } finally {
       own.opening -= 1;
       own.shows = fileIn(own.tab);
+      onShown();
     }
   };
 

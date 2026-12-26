@@ -45,3 +45,34 @@ describe('the line about lost graphics', () => {
     expect(rule).toContain('pointer-events: none;');
   });
 });
+
+describe('the name tags in a note', () => {
+  it('sit in a positioned box of no height, above the note', () => {
+    const rule = ruleOf('.gatehouse-tags');
+    expect(rule).toContain('position: relative;');
+    expect(rule).toContain('height: 0;');
+    expect(rule).toContain('z-index: var(--layer-cover);');
+  });
+
+  it('are placed at the top right and take no pointer', () => {
+    const rule = ruleOf('.gatehouse-tag-row');
+    expect(rule).toContain('position: absolute;');
+    expect(rule).toContain('top: var(--size-4-2);');
+    expect(rule).toContain('right: var(--size-4-4);');
+    expect(rule).toContain('pointer-events: none;');
+  });
+
+  it('are dimmer at rest than while working, with a fade between', () => {
+    expect(ruleOf('.gatehouse-tag')).toContain('opacity: 0.55;');
+    expect(ruleOf('.gatehouse-tag')).toContain('transition: opacity');
+    expect(ruleOf('.gatehouse-tag-working')).toBe('opacity: 1;');
+  });
+
+  it('have no fade with reduced motion', () => {
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\n {2}\.gatehouse-tag \{\n {4}transition: none;/u);
+  });
+
+  it('write the name dark on its colour, which is light in either theme', () => {
+    expect(ruleOf('.gatehouse-tag-name')).toContain('color: #05070d;');
+  });
+});

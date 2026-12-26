@@ -24,18 +24,25 @@ import { fanOut } from './fanOut';
 import type { FanOut } from './fanOut';
 import { colourFor, createLiveStore } from './liveStore';
 import type { LiveStore } from './liveStore';
+import { createNameTags } from './nameTags';
+import type { NameTags } from './nameTags';
+import { followNotes, openNoteTabs } from './noteTabs';
 import { GatehouseLiveView, LIVE_VIEW_TYPE } from './liveView';
 import { createNodeRealPath } from './nodeRealPath';
 import { createObsidianVault } from './obsidianVault';
 import { createQueue } from './queue';
+import { createRedraw } from './redraw';
+import type { Redraw } from './redraw';
 import { DEFAULT_SETTINGS, acceptedLessonsFolder, parseAdopted, parseSettings } from './settings';
 import type { GatehouseSettings } from './settings';
 import { GatehouseSettingsTab } from './settingsTab';
 import { clientConfig } from './settingsText';
 import { LEVEL_WORDS, noticesFor, statusText, undoNotice } from './statusBar';
 import { createVaultSource } from './vaultSource';
+import { createWhereabouts } from './whereabouts';
+import type { Whereabouts } from './whereabouts';
 
-type Gate = { readonly adopted: AdoptedLessons; readonly beliefs: FanOut<void>; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void };
+type Gate = { readonly adopted: AdoptedLessons; readonly beliefs: FanOut<void>; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void; readonly whereabouts: Whereabouts; readonly tags: NameTags; readonly redraw: Redraw };
 type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
@@ -92,6 +99,7 @@ export default class GatehousePlugin extends Plugin {
   #gate: Gate | null = null;
   #unloaded = false;
   #stopFollowing: () => void = () => undefined;
+  #stopFollowingNotes: () => void = () => undefined;
 
   override async onload(): Promise<void> {
     const { adapter } = this.app.vault;
@@ -119,6 +127,9 @@ export default class GatehousePlugin extends Plugin {
   override onunload(): void {
     this.#unloaded = true;
     this.#stopFollowing();
+    this.#stopFollowingNotes();
+    this.#gate?.redraw.stop();
+    this.#gate?.tags.clear();
     void this.#gate?.bridge.stop();
     this.#gate?.dispatcher.clear();
     this.app.workspace.detachLeavesOfType(LIVE_VIEW_TYPE);
@@ -136,10 +147,19 @@ export default class GatehousePlugin extends Plugin {
       readableLinkedFolders: this.#settings.readableLinkedFolders,
     });
     const lessonsFolderFrom = (folder: string): string | null => acceptedLessonsFolder(folder, policy(), fs);
-    const vault = createObsidianVault(this.app, fs);
+    const whereabouts = createWhereabouts(CLOCK);
+    const tags = createNameTags();
+    const redraw = createRedraw({
+      window: () => this.app.workspace.containerEl.ownerDocument.defaultView ?? window,
+      now: CLOCK.now,
+      nextChange: whereabouts.nextChange,
+      draw: () => tags.draw(openNoteTabs(this.app.workspace), whereabouts.places()),
+    });
+    whereabouts.subscribe(redraw.schedule);
+    const vault = createObsidianVault(this.app, fs, redraw.schedule);
     const store = createLiveStore(CLOCK);
-    const events = fanOut<LiveEvent>([store.push]);
-    const clients = fanOut<readonly string[]>([store.setClients]);
+    const events = fanOut<LiveEvent>([store.push, whereabouts.push]);
+    const clients = fanOut<readonly string[]>([store.setClients, whereabouts.setClients]);
     const beliefs = fanOut<void>([]);
     const adopted = createAdoptedLessons(stored, { save: () => this.#save(adopted), changed: beliefs.send });
     const dispatcher = createDispatcher({
@@ -179,7 +199,7 @@ export default class GatehousePlugin extends Plugin {
       onState,
       onEvent: events.send,
     });
-    const gate: Gate = { adopted, beliefs, lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus };
+    const gate: Gate = { adopted, beliefs, lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus, whereabouts, tags, redraw };
     item.classList.add(CLICKABLE_CLASS);
     item.addEventListener('click', (event) => this.#showMenu(gate, event));
     return gate;
@@ -283,6 +303,7 @@ export default class GatehousePlugin extends Plugin {
   async #start(gate: Gate): Promise<void> {
     if (this.#unloaded) return;
     this.#stopFollowing = followAdopted(this.app.vault, gate.adopted);
+    this.#stopFollowingNotes = followNotes(this.app, gate.whereabouts, gate.redraw);
     await this.#apply(gate);
   }
 

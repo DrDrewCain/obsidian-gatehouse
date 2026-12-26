@@ -932,3 +932,17 @@ describe('createObsidianVault: the vault', () => {
     expect(controls.calls()).toStrictEqual([]);
   });
 });
+
+describe('createObsidianVault: telling that the kept tab has shown a note', () => {
+  it.each(['open', 'show'] as const)('%s tells it once the note is in the tab', async (use) => {
+    const app = new App();
+    const controls = controlsOf(app);
+    controls.addNote('Notes/a.md', NOTE_A, 10);
+    const told: (readonly (string | null)[])[] = [];
+    const vault = createObsidianVault(app, sameEverywhere(), () => told.push(controls.tabs().map(({ path }) => path)));
+    const using = use === 'open' ? vault.open('Notes/a.md', null) : vault.show('Notes/a.md');
+    expect(told).toStrictEqual([]);
+    await using;
+    expect(told).toStrictEqual([['Notes/a.md']]);
+  });
+});

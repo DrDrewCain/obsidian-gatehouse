@@ -281,7 +281,7 @@ describe('the adopted lessons', () => {
     await world.plugin.onload();
     expect(world.controls.listeners()).toBe(0);
     world.controls.readyLayout();
-    expect(world.controls.listeners()).toBe(2);
+    expect(world.controls.listeners()).toBe(6);
     world.plugin.onunload();
     expect(world.controls.listeners()).toBe(0);
   });
@@ -998,5 +998,67 @@ describe('the plugin as it unloads', () => {
     await loading;
     expect(world.controls.commands()).toEqual([]);
     expect(world.controls.statusBarItems()).toEqual([]);
+  });
+});
+
+describe('the name tags in open notes', () => {
+  const tagsIn = (world: World, path: string): readonly string[] => {
+    world.controls.mainWindow().runFrames();
+    return world.controls
+      .noteAreas()
+      .filter((area) => area.path === path)
+      .flatMap((area) => area.contentEl.all('gatehouse-tag').map((tag) => tag.textContent));
+  };
+
+  const reading = async (): Promise<{ readonly world: World; readonly client: BridgeClient }> => {
+    const world = await loadAndReady('read');
+    await running(world);
+    world.controls.addNote('Notes/mine.md', '# Method\n');
+    world.controls.showInView('Notes/mine.md', null);
+    const client = clientOf(world);
+    await client.call('notes.read', { path: 'Notes/mine.md', heading: 'Method' });
+    return { world, client };
+  };
+
+  it('show an agent on the note it reads, rest it after 5 seconds by one timer, and drop it when it leaves', async () => {
+    const { world, client } = await reading();
+    expect(tagsIn(world, 'Notes/mine.md')).toEqual(['“probe” · Method']);
+    expect(world.controls.mainWindow().timers()).toHaveLength(1);
+    client.close();
+    await vi.waitFor(() => expect(tagsIn(world, 'Notes/mine.md')).toEqual([]));
+  });
+
+  it('show on a tab that appears later, at the change of layout and at the opening of a file', async () => {
+    const { world } = await reading();
+    for (const event of ['layout-change', 'file-open']) {
+      world.controls.showInView('Notes/mine.md', null);
+      world.plugin.app.workspace.trigger(event);
+      expect(tagsIn(world, 'Notes/mine.md').every((text) => text === '“probe” · Method')).toBe(true);
+    }
+    expect(tagsIn(world, 'Notes/mine.md')).toHaveLength(3);
+  });
+
+  it('show in the tab of Gatehouse once it has shown the note', async () => {
+    const { world, client } = await reading();
+    tagsIn(world, 'Notes/mine.md');
+    await client.call('notes.open', { path: 'Notes/a.md' });
+    expect(tagsIn(world, 'Notes/a.md')).toEqual(['“probe”']);
+  });
+
+  it('go with a renamed note and are gone with a deleted one', async () => {
+    const { world } = await reading();
+    tagsIn(world, 'Notes/mine.md');
+    world.controls.renameNote('Notes/mine.md', 'Notes/moved.md');
+    expect(tagsIn(world, 'Notes/moved.md')).toEqual(['“probe” · Method']);
+    world.controls.removeNote('Notes/moved.md');
+    expect(tagsIn(world, 'Notes/moved.md')).toEqual([]);
+  });
+
+  it('are all gone after the unload, with nothing left waiting', async () => {
+    const { world } = await reading();
+    expect(tagsIn(world, 'Notes/mine.md')).toHaveLength(1);
+    world.plugin.onunload();
+    expect(world.controls.noteAreas().flatMap((area) => area.contentEl.children)).toEqual([]);
+    expect([world.controls.mainWindow().timers(), world.controls.mainWindow().frames(), world.controls.listeners()]).toEqual([[], 0, 0]);
   });
 });

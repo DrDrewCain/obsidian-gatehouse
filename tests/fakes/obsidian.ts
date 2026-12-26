@@ -1,10 +1,12 @@
 import { FakeDocument, FakeElement } from './dom';
+import type { FakeWindow } from './dom';
 
 export type Call = { readonly method: string; readonly path: string | null; readonly detail: string | null };
 
 type TrashAnswer = 'true' | 'nothing' | 'false' | 'kept' | 'rejects';
 
 type Tab = { readonly path: string | null; readonly active: boolean };
+type NoteArea = { readonly path: string; readonly contentEl: FakeElement };
 type Whereabouts = { readonly active: string | null; readonly shown: string | null };
 
 export type AppControls = {
@@ -48,6 +50,8 @@ export type AppControls = {
   readonly viewTypes: () => readonly string[];
   readonly settingTabs: () => readonly PluginSettingTab[];
   readonly sideViews: () => readonly ItemView[];
+  readonly noteAreas: () => readonly NoteArea[];
+  readonly mainWindow: () => FakeWindow;
 };
 
 type CommandEntry = { readonly id: string; readonly name: string; readonly callback?: () => unknown };
@@ -442,6 +446,7 @@ class EmptyView extends View {
 }
 
 export class MarkdownView extends View {
+  readonly contentEl: FakeElement = new FakeDocument().createElement('div');
   file: TFile | null = null;
   typed: string | null = null;
 
@@ -526,11 +531,13 @@ export class ItemView extends View {
   }
 }
 
-export class Workspace {
+export class Workspace extends Events {
+  readonly containerEl: FakeElement = new FakeDocument().createElement('div');
   readonly #store: Store;
   readonly #vault: Vault;
 
   constructor(store: Store, vault: Vault) {
+    super();
     this.#store = store;
     this.#vault = vault;
   }
@@ -545,7 +552,7 @@ export class Workspace {
     if (newLeaf !== true && typeof newLeaf !== 'string' && activeLeaf !== null) return activeLeaf;
     const leaf = new WorkspaceLeaf(this.#store);
     this.#store.leaves.push(leaf);
-    if (newLeaf === 'tab' || newLeaf === true) activate(this.#store, leaf);
+    if (newLeaf === 'tab' || newLeaf === 'split' || newLeaf === true) activate(this.#store, leaf);
     return leaf;
   }
 
@@ -693,7 +700,10 @@ const tabShowing = (store: Store, path: string): WorkspaceLeaf => {
   return leaf;
 };
 
-const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppControls => ({
+const noteAreaOf = ({ view }: WorkspaceLeaf): readonly NoteArea[] =>
+  view instanceof MarkdownView && view.file !== null ? [{ path: view.file.path, contentEl: view.contentEl }] : [];
+
+const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache, workspace: Workspace): AppControls => ({
   addNote: (path, content, mtime = 1) => addNotePath(store, vault, path, content, mtime),
   addFolder: (path) => addFolderPath(store, vault, path),
   setBasePath: (basePath) => {
@@ -767,7 +777,7 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   activate: (path) => {
     store.activeFile = path === null ? null : noteAt(store, path);
   },
-  listeners: () => vault.listeners() + metadata.listeners(),
+  listeners: () => vault.listeners() + metadata.listeners() + workspace.listeners(),
   content: (path) => store.contents.get(path),
   paths: () => [...store.entries.keys()].filter((path) => path !== ROOT_PATH).sort(),
   calls: () => [...store.calls],
@@ -794,6 +804,8 @@ const controlsFor = (store: Store, vault: Vault, metadata: MetadataCache): AppCo
   viewTypes: () => [...store.viewCreators.keys()],
   settingTabs: () => [...store.settingTabs],
   sideViews: () => store.leaves.flatMap((leaf) => (leaf.view instanceof ItemView ? [leaf.view] : [])),
+  noteAreas: () => store.leaves.flatMap(noteAreaOf),
+  mainWindow: () => workspace.containerEl.ownerDocument.defaultView,
 });
 
 export class App {
@@ -808,7 +820,7 @@ export class App {
     store.entries.set(ROOT_PATH, new TFolder(this.vault, ROOT_PATH));
     this.workspace = new Workspace(store, this.vault);
     this.fileManager = new FileManager(store, this.vault);
-    registry.set(this, controlsFor(store, this.vault, this.metadataCache));
+    registry.set(this, controlsFor(store, this.vault, this.metadataCache, this.workspace));
     appStores.set(this, store);
   }
 }
