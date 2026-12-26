@@ -62,6 +62,7 @@ Not yet checked in the app:
 - Obsidian versions near 1.7.2, the lowest the manifest allows
 - pop-out windows
 - very large vaults
+- the settings screen
 
 ## Reporting a problem
 
