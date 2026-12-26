@@ -22,11 +22,13 @@ import { createBridge } from './bridge';
 import type { Bridge, BridgeState } from './bridge';
 import { fanOut } from './fanOut';
 import type { FanOut } from './fanOut';
+import { createFollowMode } from './follow';
+import type { FollowMode } from './follow';
 import { colourFor, createLiveStore } from './liveStore';
 import type { LiveStore } from './liveStore';
 import { createNameTags } from './nameTags';
 import type { NameTags } from './nameTags';
-import { followNotes, openNoteTabs } from './noteTabs';
+import { openNoteTabs, watchNotes } from './noteTabs';
 import { GatehouseLiveView, LIVE_VIEW_TYPE } from './liveView';
 import { createNodeRealPath } from './nodeRealPath';
 import { createObsidianVault } from './obsidianVault';
@@ -42,7 +44,7 @@ import { createVaultSource } from './vaultSource';
 import { createWhereabouts } from './whereabouts';
 import type { Whereabouts } from './whereabouts';
 
-type Gate = { readonly adopted: AdoptedLessons; readonly beliefs: FanOut<void>; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void; readonly whereabouts: Whereabouts; readonly tags: NameTags; readonly redraw: Redraw };
+type Gate = { readonly adopted: AdoptedLessons; readonly beliefs: FanOut<void>; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void; readonly whereabouts: Whereabouts; readonly tags: NameTags; readonly redraw: Redraw; readonly follow: FollowMode };
 type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
@@ -53,6 +55,7 @@ const UNCOPIED_NOTICE = 'Gatehouse: The text could not be copied.';
 const UNDO_NAME = 'Undo last agent change';
 const SHOW_NAME = 'Show activity';
 const SHOW_BRAIN_NAME = 'Show brain';
+const FOLLOW_NAME = 'Follow agents';
 const CLICKABLE_CLASS = 'mod-clickable';
 const HEX_DIGITS_PER_BYTE = 2;
 const CLOCK: Clock = { now: () => Date.now() };
@@ -99,7 +102,7 @@ export default class GatehousePlugin extends Plugin {
   #gate: Gate | null = null;
   #unloaded = false;
   #stopFollowing: () => void = () => undefined;
-  #stopFollowingNotes: () => void = () => undefined;
+  #stopWatchingNotes: () => void = () => undefined;
 
   override async onload(): Promise<void> {
     const { adapter } = this.app.vault;
@@ -117,6 +120,7 @@ export default class GatehousePlugin extends Plugin {
     this.addCommand({ id: 'undo-last-agent-change', name: UNDO_NAME, callback: () => this.#undo(gate, undoLatest) });
     this.addCommand({ id: 'show-activity', name: SHOW_NAME, callback: () => this.#showActivity() });
     this.addCommand({ id: 'show-brain', name: SHOW_BRAIN_NAME, callback: () => this.#showBrain() });
+    this.addCommand({ id: 'follow-agents', name: FOLLOW_NAME, callback: () => this.#toggleFollow(gate) });
     this.#addAdoptCommands(gate);
     this.registerView(LIVE_VIEW_TYPE, (leaf) => this.#createLiveView(gate, leaf));
     this.registerView(BRAIN_VIEW_TYPE, (leaf) => this.#createBrainPane(gate, leaf));
@@ -127,7 +131,8 @@ export default class GatehousePlugin extends Plugin {
   override onunload(): void {
     this.#unloaded = true;
     this.#stopFollowing();
-    this.#stopFollowingNotes();
+    this.#stopWatchingNotes();
+    this.#gate?.follow.stop();
     this.#gate?.redraw.stop();
     this.#gate?.tags.clear();
     void this.#gate?.bridge.stop();
@@ -157,8 +162,9 @@ export default class GatehousePlugin extends Plugin {
     });
     whereabouts.subscribe(redraw.schedule);
     const vault = createObsidianVault(this.app, fs, redraw.schedule);
+    const follow = createFollowMode({ tab: vault.follow, notify: raiseNotice });
     const store = createLiveStore(CLOCK);
-    const events = fanOut<LiveEvent>([store.push, whereabouts.push]);
+    const events = fanOut<LiveEvent>([store.push, whereabouts.push, follow.push]);
     const clients = fanOut<readonly string[]>([store.setClients, whereabouts.setClients]);
     const beliefs = fanOut<void>([]);
     const adopted = createAdoptedLessons(stored, { save: () => this.#save(adopted), changed: beliefs.send });
@@ -199,7 +205,7 @@ export default class GatehousePlugin extends Plugin {
       onState,
       onEvent: events.send,
     });
-    const gate: Gate = { adopted, beliefs, lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus, whereabouts, tags, redraw };
+    const gate: Gate = { adopted, beliefs, lessonsFolderFrom, bridge, dispatcher, vault, store, events, clients, vaultRoot: fs.vaultRoot, showStatus, whereabouts, tags, redraw, follow };
     item.classList.add(CLICKABLE_CLASS);
     item.addEventListener('click', (event) => this.#showMenu(gate, event));
     return gate;
@@ -230,7 +236,18 @@ export default class GatehousePlugin extends Plugin {
     menu.addItem((item) => item.setTitle(UNDO_NAME).onClick(() => this.#undo(gate, undoLatest)));
     menu.addItem((item) => item.setTitle(SHOW_NAME).onClick(() => this.#showActivity()));
     menu.addItem((item) => item.setTitle(SHOW_BRAIN_NAME).onClick(() => this.#showBrain()));
+    menu.addItem((item) =>
+      item
+        .setTitle(FOLLOW_NAME)
+        .setChecked(gate.follow.isOn())
+        .onClick(() => this.#toggleFollow(gate)),
+    );
     menu.showAtMouseEvent(event);
+  }
+
+  #toggleFollow({ follow }: Gate): void {
+    if (this.#unloaded) return;
+    follow.toggle();
   }
 
   #createLiveView({ dispatcher, vault, store }: Gate, leaf: WorkspaceLeaf): GatehouseLiveView {
@@ -303,7 +320,7 @@ export default class GatehousePlugin extends Plugin {
   async #start(gate: Gate): Promise<void> {
     if (this.#unloaded) return;
     this.#stopFollowing = followAdopted(this.app.vault, gate.adopted);
-    this.#stopFollowingNotes = followNotes(this.app, gate.whereabouts, gate.redraw);
+    this.#stopWatchingNotes = watchNotes(this.app, gate.whereabouts, gate.redraw, gate.follow);
     await this.#apply(gate);
   }
 

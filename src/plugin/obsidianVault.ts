@@ -6,6 +6,7 @@ import { isRecord } from '../core/validate';
 import type { BridgeError, PropertyValue } from '../shared/protocol';
 import { ok } from '../shared/result';
 import type { Result } from '../shared/result';
+import type { FollowTab } from './follow';
 
 const FILE_SCHEME = 'file:';
 
@@ -20,6 +21,8 @@ const NOT_REMOVED = 'The app did not remove the note.';
 const NOT_CHANGED = 'The app did not change the note.';
 const NOT_ON_DISK = 'The vault is not kept on a local disk.';
 const NO_PROPERTIES = 'The properties of the note are not an object.';
+
+export type ObsidianVault = VaultPort & { readonly follow: FollowTab };
 
 type KeptTab = { readonly tab: WorkspaceLeaf; shows: TAbstractFile | null; opening: number };
 type Place = { readonly path: string; readonly found: TAbstractFile | null };
@@ -62,7 +65,7 @@ const setProperty = (frontmatter: unknown, key: string, value: PropertyValue): v
   frontmatter[key] = typeof value === 'object' ? [...value] : value;
 };
 
-export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => void = () => undefined): VaultPort => {
+export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => void = () => undefined): ObsidianVault => {
   const diskAdapter = (): FileSystemAdapter => {
     const { adapter } = app.vault;
     if (adapter instanceof FileSystemAdapter) return adapter;
@@ -129,8 +132,8 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
 
   const isOurs = ({ tab, shows, opening }: KeptTab): boolean => allTabs().includes(tab) && (opening > 0 || fileIn(tab) === shows);
 
-  const makeTab = (): KeptTab => {
-    kept = { tab: app.workspace.getLeaf('tab'), shows: null, opening: 0 };
+  const makeTab = (kind: 'tab' | 'split' = 'tab'): KeptTab => {
+    kept = { tab: app.workspace.getLeaf(kind), shows: null, opening: 0 };
     return kept;
   };
 
@@ -151,10 +154,10 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
 
   const isPersonIn = (tab: WorkspaceLeaf): boolean => activeTab() === tab || app.workspace.getMostRecentLeaf() === tab;
 
-  const makeTabBehind = (): KeptTab => {
+  const makeTabBehind = (kind: 'tab' | 'split' = 'tab'): KeptTab => {
     const active = activeTab();
     const shown = app.workspace.getMostRecentLeaf();
-    const made = makeTab();
+    const made = makeTab(kind);
     if (shown !== null) app.workspace.setActiveLeaf(shown, { focus: active === shown });
     if (active !== null && active !== shown) app.workspace.setActiveLeaf(active, { focus: true });
     return made;
@@ -165,7 +168,26 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
     return makeTabBehind();
   };
 
+  const placeAt = (heading: string | null): OpenViewState => (heading === null ? {} : { eState: { subpath: `#${heading}` } });
+
+  const exists = (): boolean => kept !== null && allTabs().includes(kept.tab);
+
+  const follow: FollowTab = {
+    exists,
+    make: () => {
+      if (kept === null || !isOurs(kept)) makeTabBehind('split');
+    },
+    show: async (path, heading) => {
+      if (kept === null || !exists() || isPersonIn(kept.tab)) return;
+      const file = noteAt(path);
+      const own = isOurs(kept) ? kept : makeTabBehind('split');
+      if (heading === null && fileIn(own.tab) === file) return;
+      await openIn(own, file, { active: false, ...placeAt(heading) });
+    },
+  };
+
   return {
+    follow,
     name: app.vault.getName(),
     listNotes: () => app.vault.getFiles().filter(isNote).map(statOf),
     stat: (path) => {
@@ -207,8 +229,7 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
     },
     open: async (path, heading) => {
       const file = noteAt(path);
-      const place = heading === null ? {} : { eState: { subpath: `#${heading}` } };
-      await openIn(tabForAgent(), file, { active: false, ...place });
+      await openIn(tabForAgent(), file, { active: false, ...placeAt(heading) });
     },
     show: async (path) => {
       const file = noteAt(path);

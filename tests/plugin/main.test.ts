@@ -281,7 +281,7 @@ describe('the adopted lessons', () => {
     await world.plugin.onload();
     expect(world.controls.listeners()).toBe(0);
     world.controls.readyLayout();
-    expect(world.controls.listeners()).toBe(6);
+    expect(world.controls.listeners()).toBe(7);
     world.plugin.onunload();
     expect(world.controls.listeners()).toBe(0);
   });
@@ -436,7 +436,7 @@ describe('the commands that adopt and drop a lesson', () => {
 });
 
 describe('a change of the level', () => {
-  it('has the eight commands', async () => {
+  it('has the nine commands', async () => {
     const world = await loadAndReady('off');
     expect(world.controls.commands().map(({ id, name }) => [id, name])).toEqual([
       ['turn-off', 'Turn off'],
@@ -445,6 +445,7 @@ describe('a change of the level', () => {
       ['undo-last-agent-change', 'Undo last agent change'],
       ['show-activity', 'Show activity'],
       ['show-brain', 'Show brain'],
+      ['follow-agents', 'Follow agents'],
       ['adopt-lesson', 'Adopt this note as a lesson'],
       ['drop-lesson', 'Stop treating this note as a lesson'],
     ]);
@@ -475,6 +476,7 @@ describe('a change of the level', () => {
       ['Undo last agent change', false],
       ['Show activity', false],
       ['Show brain', false],
+      ['Follow agents', false],
     ]);
     await items[1]?.choose();
     expect(shownText(world)).toBe('Gatehouse: Read');
@@ -1060,5 +1062,74 @@ describe('the name tags in open notes', () => {
     world.plugin.onunload();
     expect(world.controls.noteAreas().flatMap((area) => area.contentEl.children)).toEqual([]);
     expect([world.controls.mainWindow().timers(), world.controls.mainWindow().frames(), world.controls.listeners()]).toEqual([[], 0, 0]);
+  });
+});
+
+describe('follow mode', () => {
+  const ON = 'Gatehouse: Following agents. Their notes show in the tab beside yours.';
+  const OFF = 'Gatehouse: No longer following agents.';
+
+  const menuItem = (world: World) => {
+    world.controls.statusBarItems()[0]?.dispatchEvent(new Event('click'));
+    const item = takeMenus()[0]?.items.find(({ title }) => title === 'Follow agents');
+    if (item === undefined) throw new Error('no menu item');
+    return item;
+  };
+
+  const working = async (): Promise<World> => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    world.controls.addNote('Notes/mine.md', 'mine\n');
+    world.controls.showInView('Notes/mine.md', null);
+    world.controls.activateTab('Notes/mine.md');
+    return world;
+  };
+
+  const noteTabs = (world: World) => world.controls.tabs().filter(({ path }) => path !== null);
+
+  it('has a command, and a menu item that is ticked while it is on', async () => {
+    const world = await working();
+    expect(world.controls.commands().find(({ id }) => id === 'follow-agents')?.name).toBe('Follow agents');
+    takeNotices();
+    expect(menuItem(world).checked).toBe(false);
+    await runCommand(world, 'Follow agents');
+    expect(menuItem(world).checked).toBe(true);
+    await menuItem(world).choose();
+    expect(menuItem(world).checked).toBe(false);
+    expect(takeNotices()).toEqual([ON, OFF]);
+    expect(world.controls.savedData()).toEqual([]);
+  });
+
+  it('shows the notes of the agents beside the person, a new one among them', async () => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    const client = clientOf(world);
+    await client.call('notes.read', { path: 'Notes/a.md' });
+    await vi.waitFor(() => expect(noteTabs(world)).toEqual([{ path: 'Notes/mine.md', active: true }, { path: 'Notes/a.md', active: false }]));
+    await client.call('notes.create', { path: 'Notes/new.md', content: 'x' });
+    await vi.waitFor(() => expect(noteTabs(world)).toEqual([{ path: 'Notes/mine.md', active: true }, { path: 'Notes/new.md', active: false }]));
+    world.controls.mainWindow().runFrames();
+    expect(world.controls.noteAreas().map((area) => [area.path, area.contentEl.all('gatehouse-tag').length])).toEqual([['Notes/mine.md', 0], ['Notes/new.md', 1]]);
+  });
+
+  it('turns off with the notice when its tab is closed', async () => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    await clientOf(world).call('notes.read', { path: 'Notes/a.md' });
+    await vi.waitFor(() => expect(noteTabs(world)).toHaveLength(2));
+    takeNotices();
+    world.controls.closeTab('Notes/a.md');
+    world.plugin.app.workspace.trigger('layout-change');
+    expect([takeNotices(), menuItem(world).checked]).toEqual([[OFF], false]);
+  });
+
+  it('is off without a word after the unload, and cannot be turned on', async () => {
+    const world = await working();
+    await runCommand(world, 'Follow agents');
+    takeNotices();
+    world.plugin.onunload();
+    const tabs = world.controls.tabs();
+    await runCommand(world, 'Follow agents');
+    expect([takeNotices(), world.controls.tabs()]).toEqual([[], tabs]);
   });
 });
