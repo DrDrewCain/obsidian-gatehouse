@@ -1116,3 +1116,180 @@ describe('createObsidianVault: the tab of follow mode', () => {
     expect(told).toBe(1);
   });
 });
+
+describe('createObsidianVault: a deleted note and the keyboard', () => {
+  const PERSONS_TAB = { path: 'Notes/mine.md', active: true };
+  const NEW = 'Notes/new.md';
+  const REACTION_MS = 60;
+  const GUARD_MS = 500;
+
+  const working = () => {
+    const app = new App();
+    const controls = controlsOf(app);
+    for (const path of ['Notes/a.md', 'Notes/b.md', 'Notes/mine.md', 'Notes/other.md', NEW]) controls.addNote(path, 'text\n');
+    controls.showInView('Notes/mine.md', null);
+    controls.activateTab('Notes/mine.md');
+    const vault = createObsidianVault(app, sameEverywhere());
+    return { app, controls, vault, follow: vault.follow, win: controls.mainWindow() };
+  };
+
+  const personsSecondTab = (controls: AppControls): void => {
+    controls.showInView('Notes/a.md', null);
+    controls.navigateTab('Notes/a.md', NEW);
+  };
+
+  const pathsOf = (controls: AppControls): readonly (string | null)[] => controls.tabs().map(({ path }) => path);
+  const count = (controls: AppControls, method: string): number => controls.calls().filter((made) => made.method === method).length;
+  const emptyingAndTrashing = (controls: AppControls): readonly string[] =>
+    controls.calls().map(({ method }) => method).filter((method) => method === 'setViewState' || method === 'trashFile');
+
+  it('is taken by the app into a tab that is not active when the app itself deletes the note', async () => {
+    const { app, controls, win } = working();
+    personsSecondTab(controls);
+    const file = app.vault.getFileByPath(NEW);
+    if (file === null) throw new Error('no file');
+    await app.fileManager.trashFile(file);
+    expect([controls.keyboardIn(), pathsOf(controls)]).toStrictEqual(['Notes/mine.md', ['Notes/mine.md', NEW]]);
+    win.runTimers(REACTION_MS);
+    expect([controls.keyboardIn(), pathsOf(controls), controls.whereabouts().active]).toStrictEqual(['Notes/a.md', ['Notes/mine.md', 'Notes/a.md'], 'Notes/mine.md']);
+  });
+
+  it('empties the follow tab before the note is trashed, and shows the next note in it', async () => {
+    const { controls, vault, follow, win } = working();
+    follow.make();
+    await follow.show('Notes/a.md', null);
+    await follow.show(NEW, null);
+    await vault.trash(NEW);
+    expect(emptyingAndTrashing(controls)).toStrictEqual(['setViewState', 'trashFile']);
+    win.runTimers();
+    expect([pathsOf(controls), controls.keyboardIn(), follow.exists()]).toStrictEqual([['Notes/mine.md', null], 'Notes/mine.md', true]);
+    await follow.show('Notes/b.md', null);
+    expect(pathsOf(controls)).toStrictEqual(['Notes/mine.md', 'Notes/b.md']);
+    expect(count(controls, 'getLeaf')).toBe(1);
+  });
+
+  it.each(['follow', 'open'] as const)('empties the tab of %s when it is still loading the note', async (use) => {
+    const { controls, vault, follow, win } = working();
+    follow.make();
+    if (use === 'follow') await follow.show('Notes/a.md', null);
+    else await vault.open('Notes/a.md', null);
+    const loading = use === 'follow' ? follow.show(NEW, null) : vault.open(NEW, null);
+    await Promise.all([loading, vault.trash(NEW)]);
+    win.runTimers();
+    expect([pathsOf(controls).includes(NEW), pathsOf(controls).includes('Notes/a.md'), controls.keyboardIn()]).toStrictEqual([false, false, 'Notes/mine.md']);
+  });
+
+  it('does not open in the follow tab a note that is being trashed', async () => {
+    const { controls, vault, follow } = working();
+    follow.make();
+    await follow.show('Notes/a.md', null);
+    const trashing = vault.trash(NEW);
+    await follow.show(NEW, null);
+    await trashing;
+    expect(controls.calls().filter(({ method, path }) => method === 'openFile' && path === NEW)).toStrictEqual([]);
+  });
+
+  it('empties the tab of open, which the next open uses again', async () => {
+    const { controls, vault, win } = working();
+    await vault.open('Notes/a.md', null);
+    await vault.open(NEW, null);
+    await vault.trash(NEW);
+    expect(emptyingAndTrashing(controls)).toStrictEqual(['setViewState', 'trashFile']);
+    win.runTimers();
+    expect([pathsOf(controls), controls.keyboardIn()]).toStrictEqual([['Notes/mine.md', null], 'Notes/mine.md']);
+    await vault.open('Notes/b.md', null);
+    expect(controls.tabs()).toStrictEqual([PERSONS_TAB, { path: 'Notes/b.md', active: false }]);
+    expect(count(controls, 'getLeaf')).toBe(1);
+  });
+
+  it('empties no tab of open that the person took to the note, and guards the keyboard from it', async () => {
+    const { controls, vault, win } = working();
+    await vault.open('Notes/a.md', null);
+    controls.navigateTab('Notes/a.md', NEW);
+    await vault.trash(NEW);
+    expect(count(controls, 'setViewState')).toBe(0);
+    win.runTimers(REACTION_MS);
+    expect([pathsOf(controls), controls.keyboardIn()]).toStrictEqual([['Notes/mine.md', 'Notes/a.md'], 'Notes/mine.md']);
+  });
+
+  it.each(['follow', 'open'] as const)('leaves a tab of %s that the person is in to the app', async (use) => {
+    const { controls, vault, follow, win } = working();
+    follow.make();
+    if (use === 'follow') {
+      await follow.show('Notes/a.md', null);
+      await follow.show(NEW, null);
+    } else {
+      await vault.open('Notes/a.md', null);
+      await vault.open(NEW, null);
+    }
+    controls.activateTab(NEW);
+    await vault.trash(NEW);
+    expect([count(controls, 'setViewState'), controls.focusListeners(), win.timers()]).toStrictEqual([0, 0, [REACTION_MS]]);
+    win.runTimers();
+    expect(controls.keyboardIn()).toBe('Notes/a.md');
+  });
+
+  it('gives the keyboard back when a tab of the person that is not active takes it, without holding the trash back', async () => {
+    const { controls, vault, win } = working();
+    personsSecondTab(controls);
+    await vault.trash(NEW);
+    expect([controls.focusListeners(), win.timers()]).toStrictEqual([1, [REACTION_MS, GUARD_MS]]);
+    win.runTimers(REACTION_MS);
+    expect([controls.keyboardIn(), controls.whereabouts().active, pathsOf(controls)]).toStrictEqual(['Notes/mine.md', 'Notes/mine.md', ['Notes/mine.md', 'Notes/a.md']]);
+    expect(controls.calls().filter(({ method }) => method === 'setActiveLeaf')).toStrictEqual([call('setActiveLeaf', 'Notes/mine.md', '{"focus":true}')]);
+  });
+
+  it('guards a tab the person was last in while they are in a side panel', async () => {
+    const { controls, vault, win } = working();
+    personsSecondTab(controls);
+    controls.activateTab(NEW);
+    controls.activateSidebar();
+    await vault.trash(NEW);
+    win.runTimers(REACTION_MS);
+    expect(controls.keyboardIn()).toBe('empty');
+  });
+
+  it('leaves the keyboard where the person takes it in the half second', async () => {
+    const { controls, vault } = working();
+    controls.showInView('Notes/other.md', null);
+    personsSecondTab(controls);
+    await vault.trash(NEW);
+    controls.activateTab('Notes/other.md');
+    expect(controls.keyboardIn()).toBe('Notes/other.md');
+  });
+
+  it('ends the guard after half a second', async () => {
+    const { controls, vault, win } = working();
+    personsSecondTab(controls);
+    await vault.trash(NEW);
+    win.runTimers(GUARD_MS);
+    expect([controls.focusListeners(), win.timers()]).toStrictEqual([0, []]);
+  });
+
+  it('ends the guard when it is disposed of, and sets no other afterwards', async () => {
+    const { controls, vault, win } = working();
+    personsSecondTab(controls);
+    await vault.trash(NEW);
+    vault.dispose();
+    expect([controls.focusListeners(), win.timers()]).toStrictEqual([0, [REACTION_MS]]);
+    controls.showInView('Notes/b.md', null);
+    await vault.trash('Notes/b.md');
+    expect(controls.focusListeners()).toBe(0);
+  });
+
+  it('sets no guard when no tab of the person shows the note', async () => {
+    const { controls, vault, follow, win } = working();
+    follow.make();
+    await follow.show(NEW, null);
+    await vault.trash(NEW);
+    expect([controls.focusListeners(), win.timers()]).toStrictEqual([0, []]);
+  });
+
+  it.each(['rejects', 'false', 'kept'] as const)('leaves no listener behind when the trash call ends as %s', async (answer) => {
+    const { controls, vault, win } = working();
+    personsSecondTab(controls);
+    controls.answerTrash(answer);
+    await expect(vault.trash(NEW)).rejects.toThrow();
+    expect([controls.focusListeners(), win.timers()]).toStrictEqual([0, []]);
+  });
+});

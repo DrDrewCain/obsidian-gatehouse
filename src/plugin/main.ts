@@ -32,6 +32,7 @@ import { openNoteTabs, watchNotes } from './noteTabs';
 import { GatehouseLiveView, LIVE_VIEW_TYPE } from './liveView';
 import { createNodeRealPath } from './nodeRealPath';
 import { createObsidianVault } from './obsidianVault';
+import type { ObsidianVault } from './obsidianVault';
 import { createQueue } from './queue';
 import { createRedraw } from './redraw';
 import type { Redraw } from './redraw';
@@ -44,7 +45,7 @@ import { createVaultSource } from './vaultSource';
 import { createWhereabouts } from './whereabouts';
 import type { Whereabouts } from './whereabouts';
 
-type Gate = { readonly adopted: AdoptedLessons; readonly beliefs: FanOut<void>; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: VaultPort; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void; readonly whereabouts: Whereabouts; readonly tags: NameTags; readonly redraw: Redraw; readonly follow: FollowMode };
+type Gate = { readonly adopted: AdoptedLessons; readonly beliefs: FanOut<void>; readonly lessonsFolderFrom: (folder: string) => string | null; readonly bridge: Bridge; readonly dispatcher: Dispatcher; readonly vault: ObsidianVault; readonly store: LiveStore; readonly events: FanOut<LiveEvent>; readonly clients: FanOut<readonly string[]>; readonly vaultRoot: string; readonly showStatus: () => void; readonly whereabouts: Whereabouts; readonly tags: NameTags; readonly redraw: Redraw; readonly follow: FollowMode };
 type Undo = (dispatcher: Dispatcher) => Promise<Result<UndoResult, BridgeError>>;
 type LevelCommand = { readonly id: string; readonly name: string; readonly level: Level };
 
@@ -133,6 +134,7 @@ export default class GatehousePlugin extends Plugin {
     this.#stopFollowing();
     this.#stopWatchingNotes();
     this.#gate?.follow.stop();
+    this.#gate?.vault.dispose();
     this.#gate?.redraw.stop();
     this.#gate?.tags.clear();
     void this.#gate?.bridge.stop();

@@ -1164,3 +1164,19 @@ describe('follow mode', () => {
     expect(world.controls.tabs()).toEqual(before);
   });
 });
+
+describe('the keyboard after a deleted note', () => {
+  it('is no longer guarded once the plugin is unloaded', async () => {
+    const world = await loadAndReady('edit');
+    await running(world);
+    await clientOf(world).call('notes.create', { path: 'Notes/new.md', content: 'x' });
+    world.controls.addNote('Notes/mine.md', 'mine\n');
+    world.controls.showInView('Notes/mine.md', null);
+    world.controls.showInView('Notes/new.md', null);
+    world.controls.activateTab('Notes/mine.md');
+    await runCommand(world, 'Undo last agent change');
+    expect(world.controls.focusListeners()).toBe(1);
+    world.plugin.onunload();
+    expect(world.controls.focusListeners()).toBe(0);
+  });
+});

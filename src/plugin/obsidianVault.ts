@@ -7,6 +7,7 @@ import type { BridgeError, PropertyValue } from '../shared/protocol';
 import { ok } from '../shared/result';
 import type { Result } from '../shared/result';
 import type { FollowTab } from './follow';
+import { createFocusGuards } from './focusGuards';
 
 const FILE_SCHEME = 'file:';
 
@@ -22,7 +23,7 @@ const NOT_CHANGED = 'The app did not change the note.';
 const NOT_ON_DISK = 'The vault is not kept on a local disk.';
 const NO_PROPERTIES = 'The properties of the note are not an object.';
 
-export type ObsidianVault = VaultPort & { readonly follow: FollowTab };
+export type ObsidianVault = VaultPort & { readonly follow: FollowTab; readonly dispose: () => void };
 
 type KeptTab = { readonly tab: WorkspaceLeaf; shows: TAbstractFile | null; opening: number };
 type Place = { readonly path: string; readonly found: TAbstractFile | null };
@@ -129,6 +130,18 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
   };
 
   let kept: KeptTab | null = null;
+  const loading = new Set<Promise<void>>();
+  const leaving = new Set<string>();
+
+  const load = async (tab: WorkspaceLeaf, file: TFile, state: OpenViewState): Promise<void> => {
+    const opening = tab.openFile(file, state);
+    loading.add(opening);
+    try {
+      await opening;
+    } finally {
+      loading.delete(opening);
+    }
+  };
 
   const isOurs = ({ tab, shows, opening }: KeptTab): boolean => allTabs().includes(tab) && (opening > 0 || fileIn(tab) === shows);
 
@@ -139,16 +152,18 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
 
   const ownTab = (): KeptTab => (kept !== null && isOurs(kept) ? kept : makeTab());
 
-  const openIn = async (own: KeptTab, file: TFile, state: OpenViewState): Promise<void> => {
+  const changeKept = async (own: KeptTab, change: () => Promise<void>): Promise<void> => {
     own.opening += 1;
     try {
-      await own.tab.openFile(file, state);
+      await change();
     } finally {
       own.opening -= 1;
       own.shows = fileIn(own.tab);
       onShown();
     }
   };
+
+  const openIn = (own: KeptTab, file: TFile, state: OpenViewState): Promise<void> => changeKept(own, () => load(own.tab, file, state));
 
   const activeTab = (): WorkspaceLeaf | null => app.workspace.getActiveViewOfType(View)?.leaf ?? null;
 
@@ -181,19 +196,61 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
     },
     show: async (path, heading) => {
       const tab = followTab();
-      if (tab === null || isPersonIn(tab)) return;
+      if (tab === null || isPersonIn(tab) || leaving.has(path)) return;
       const file = noteAt(path);
       if (heading === null && fileIn(tab) === file) return;
       try {
-        await tab.openFile(file, { active: false, ...placeAt(heading) });
+        await load(tab, file, { active: false, ...placeAt(heading) });
       } finally {
         onShown();
       }
     },
   };
 
+  const emptyTab = (tab: WorkspaceLeaf): Promise<void> => tab.setViewState({ type: 'empty' });
+
+  const emptyOwnTabs = async (file: TFile): Promise<void> => {
+    const own = kept;
+    if (own !== null && isOurs(own) && !isPersonIn(own.tab) && fileIn(own.tab) === file) await changeKept(own, () => emptyTab(own.tab));
+    const tab = followTab();
+    if (tab === null || isPersonIn(tab) || fileIn(tab) !== file) return;
+    await emptyTab(tab);
+    onShown();
+  };
+
+  const giveKeyboardBack = (): void => {
+    const active = activeTab();
+    if (active === null) return;
+    const held = app.workspace.containerEl.ownerDocument.activeElement;
+    if (allTabs().some((tab) => tab !== active && tab.view.containerEl.contains(held))) app.workspace.setActiveLeaf(active, { focus: true });
+  };
+
+  const guards = createFocusGuards(() => app.workspace.containerEl.ownerDocument, giveKeyboardBack);
+
+  const isShownElsewhere = (file: TFile): boolean => allTabs().some((tab) => tab !== activeTab() && fileIn(tab) === file);
+
+  const removeNote = async (path: string): Promise<void> => {
+    const answer: unknown = await app.fileManager.trashFile(noteAt(path));
+    if (answer === false || isStillThere(path)) throw new Error(NOT_REMOVED);
+  };
+
+  const removeKeepingKeyboard = async (path: string): Promise<void> => {
+    await Promise.allSettled(loading);
+    const file = noteAt(path);
+    await emptyOwnTabs(file);
+    const guard = isShownElsewhere(file) ? guards.watch() : null;
+    try {
+      await removeNote(path);
+    } catch (error) {
+      guard?.end();
+      throw error;
+    }
+    guard?.endSoon();
+  };
+
   return {
     follow,
+    dispose: guards.dispose,
     name: app.vault.getName(),
     listNotes: () => app.vault.getFiles().filter(isNote).map(statOf),
     stat: (path) => {
@@ -230,8 +287,13 @@ export const createObsidianVault = (app: App, fs: RealPathPort, onShown: () => v
       return { before, after: await app.vault.read(file) };
     },
     trash: async (path) => {
-      const answer: unknown = await app.fileManager.trashFile(noteAt(path));
-      if (answer === false || isStillThere(path)) throw new Error(NOT_REMOVED);
+      noteAt(path);
+      leaving.add(path);
+      try {
+        await removeKeepingKeyboard(path);
+      } finally {
+        leaving.delete(path);
+      }
     },
     open: async (path, heading) => {
       const file = noteAt(path);
